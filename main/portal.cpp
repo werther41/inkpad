@@ -44,6 +44,10 @@ esp_err_t page(httpd_req_t* r) {
     h += "'>";
     field("folders", "Folders to show, with commas between", n.folders, "Empty shows all folders", 500);
     field("todo", "Todo file", n.todoPath, "Lists/Todo.md", 300);
+    h += "<h2>Voice notes</h2><label for=key>Gemini API key</label><input id=key name=key type=password maxlength=200 autocomplete=off placeholder='";
+    h += settings::geminiKey().empty() ? "From aistudio.google.com" : "Leave empty to keep the saved one";
+    h += "'>";
+    field("model", "Gemini model", settings::geminiModel(), "gemini-3.5-flash-lite", 80);
     h += "<h2>Other</h2>"
          "<label for=t>Time zone</label><select id=t name=tz>";
     for (int i = 0; i < kTimeZoneCount; i++)
@@ -97,11 +101,16 @@ esp_err_t save(httpd_req_t* r) {
         if (c <= ' ' || c > 126) return message(r, "400 Bad Request", "That notes token doesn't look right. Go back and paste it again.");
     if (!n.todoPath.empty() && !notes::isMarkdown(n.todoPath)) n.todoPath += ".md";
     while (!n.todoPath.empty() && n.todoPath.front() == '/') n.todoPath.erase(0, 1);
+    std::string key = trimmed("key"), model = trimmed("model");
+    if (key.empty()) key = settings::geminiKey();
+    for (unsigned char c : key + model)
+        if (c <= ' ' || c > 126) return message(r, "400 Bad Request", "The Gemini key or model has a space or odd character in it. Go back and try again.");
     if (!gadget.empty() && !muse::validGadgetToken(gadget))
         return message(r, "400 Bad Request", "That Muse gadget token doesn't look right. It starts with mgst_. Go back and try again.");
     if (pass.empty() && name == settings::wifiName()) pass = settings::wifiPassword();
     if (!gadget.empty() && !settings::saveMuseToken(gadget))
         return message(r, "500 Internal Server Error", "inkpad couldn't save that. Go back and try again.");
+    if (!settings::saveGemini(key, model)) return message(r, "500 Internal Server Error", "inkpad couldn't save that. Go back and try again.");
     if (!settings::saveNotes(n)) return message(r, "500 Internal Server Error", "inkpad couldn't save that. Go back and try again.");
     if (!settings::saveWifi(name, pass)) return message(r, "500 Internal Server Error", "inkpad couldn't save that. Go back and try again.");
     settings::saveTimeZone(atoi(tz.c_str()));

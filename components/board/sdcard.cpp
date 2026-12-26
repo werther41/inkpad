@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "board/pins.h"
@@ -52,6 +53,7 @@ bool sd::mount() {
     mkdir("/sd/inkpad", 0775);
     mkdir("/sd/inkpad/logs", 0775);
     mkdir("/sd/inkpad/notes", 0775);
+    mkdir("/sd/inkpad/recordings", 0775);
     s_mounted = true;
     return true;
 }
@@ -105,9 +107,49 @@ bool sd::write(const std::string& path, const std::string& data) {
     return rename(temporary.c_str(), path.c_str()) == 0;
 }
 
-void sd::remove(const std::string& path) {
+bool sd::remove(const std::string& path) {
     Lock lock(s_mutex);
-    if (mount()) unlink(path.c_str());
+    if (!mount()) return false;
+    struct stat st;
+    return unlink(path.c_str()) == 0 || stat(path.c_str(), &st) != 0;
+}
+
+int64_t sd::size(const std::string& path) {
+    Lock lock(s_mutex);
+    struct stat st;
+    return mount() && stat(path.c_str(), &st) == 0 ? st.st_size : -1;
+}
+
+size_t sd::readAt(const std::string& path, size_t offset, void* data, size_t size) {
+    Lock lock(s_mutex);
+    FILE* f = mount() ? fopen(path.c_str(), "rb") : nullptr;
+    if (!f) return 0;
+    setvbuf(f, nullptr, _IONBF, 0);
+    const size_t n = fseek(f, static_cast<long>(offset), SEEK_SET) == 0 ? fread(data, 1, size, f) : 0;
+    fclose(f);
+    return n;
+}
+
+bool sd::overwrite(const std::string& path, size_t offset, const std::string& data) {
+    Lock lock(s_mutex);
+    FILE* f = mount() ? fopen(path.c_str(), "r+b") : nullptr;
+    if (!f) return false;
+    if (fseek(f, static_cast<long>(offset), SEEK_SET) == 0) return writeAll(f, data.data(), data.size());
+    fclose(f);
+    return false;
+}
+
+bool sd::list(const std::string& folder, std::vector<std::pair<std::string, int64_t>>& files) {
+    Lock lock(s_mutex);
+    files.clear();
+    DIR* d = mount() ? opendir(folder.c_str()) : nullptr;
+    if (!d) return false;
+    while (const dirent* e = readdir(d)) {
+        struct stat st;
+        if (e->d_type != DT_DIR && stat((folder + "/" + e->d_name).c_str(), &st) == 0) files.push_back({e->d_name, st.st_size});
+    }
+    closedir(d);
+    return true;
 }
 
 bool sd::space(int* totalMb, int* freeMb) {
@@ -119,11 +161,13 @@ bool sd::space(int* totalMb, int* freeMb) {
     return true;
 }
 
-bool sd::append(const std::string& path, const std::string& text) {
+bool sd::append(const std::string& path, const std::string& text) { return appendData(path, text.data(), text.size()); }
+
+bool sd::appendData(const std::string& path, const void* data, size_t size) {
     Lock lock(s_mutex);
     if (!mount()) return false;
     FILE* f = fopen(path.c_str(), "a");
-    if (f && writeAll(f, text.data(), text.size())) return true;
+    if (f && writeAll(f, data, size)) return true;
     ESP_LOGW(TAG, "write failed, will look for the card again");
     unmount();
     return false;

@@ -14,6 +14,7 @@
 #include "freertos/task.h"
 #include "notes/sync.h"
 #include "services.h"
+#include "voice/wav.h"
 
 namespace {
 constexpr const char* TAG = "work";
@@ -22,7 +23,7 @@ constexpr const char *kTodoFile = "todo.txt", *kEditsFile = "edits.txt";
 constexpr int64_t kAfterChangeMs = 3000, kRegularMs = 15 * 60 * 1000, kRetryMs = 5 * 60 * 1000;
 constexpr size_t kMaxReply = 4 * 1024 * 1024;
 
-enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize };
+enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize, Beeps, Recordings, Removed };
 struct Item {
     Job job;
     int size;
@@ -35,6 +36,7 @@ std::mutex s_mutex;  // for what follows. Never held while waiting for the card 
 work::View s_view;
 notes::TodoFile s_todo;
 NotesSettings s_settings;
+std::string s_geminiKey, s_geminiModel;
 int64_t s_due = -1;  // when to sync next; -1 = not planned
 std::atomic<bool> s_busyPortal{false};  // the setup page has the radio; also ends a running sync
 std::atomic<bool> s_syncing{false}, s_reload{false};
@@ -152,6 +154,94 @@ private:
     bool bad_ = false;
 };
 
+// Sends a recording from the card to Gemini as part of the request, a piece at a time.
+class Gemini : public voice::Cloud {
+public:
+    explicit Gemini(const std::string& key) : key_(key) {}
+    int transcribe(int64_t id, const std::string& before, const std::string& after, std::string& reply) override {
+        const size_t audio = static_cast<size_t>(voicebox::audioBytes(id));
+        if (!audio) {
+            reply = "{}";
+            return 400;  // unreadable: needs the person
+        }
+        esp_http_client_config_t cfg = {};
+        cfg.url = "https://generativelanguage.googleapis.com/v1beta/interactions";
+        cfg.method = HTTP_METHOD_POST;
+        cfg.timeout_ms = 20000;
+        cfg.buffer_size = 4096;
+        cfg.crt_bundle_attach = esp_crt_bundle_attach;
+        cfg.disable_auto_redirect = true;
+        cfg.user_agent = "inkpad";
+        esp_http_client_handle_t c = esp_http_client_init(&cfg);
+        if (!c) return 0;
+        esp_http_client_set_header(c, "x-goog-api-key", key_.c_str());
+        esp_http_client_set_header(c, "Content-Type", "application/json");
+        esp_http_client_set_header(c, "Api-Revision", "2026-05-20");
+        const int status = talk(c, id, audio, before, after, reply);
+        esp_http_client_cleanup(c);
+        return status;
+    }
+
+private:
+    static bool put(esp_http_client_handle_t c, const std::string& s) {
+        for (size_t at = 0; at < s.size();) {
+            if (Http::interrupted()) return false;
+            const int n = esp_http_client_write(c, s.data() + at, static_cast<int>(std::min<size_t>(s.size() - at, 8192)));
+            if (n <= 0) return false;
+            at += n;
+        }
+        return true;
+    }
+    static bool body(esp_http_client_handle_t c, int64_t id, size_t audio, const std::string& before, const std::string& after) {
+        const std::string header = voice::wavHeader(audio);
+        voice::Base64 b;
+        std::string out = before;
+        b.add(reinterpret_cast<const uint8_t*>(header.data()), header.size(), out);
+        std::vector<uint8_t> piece(24 * 1024);
+        for (size_t at = 0; at < audio;) {
+            const size_t n = voicebox::readAudio(id, at, piece.data(), std::min(piece.size(), audio - at));
+            if (!n) return false;
+            b.add(piece.data(), n, out);
+            at += n;
+            if (!put(c, out)) return false;
+            out.clear();
+        }
+        b.finish(out);
+        return put(c, out + after);
+    }
+    static int talk(esp_http_client_handle_t c, int64_t id, size_t audio, const std::string& before, const std::string& after, std::string& reply) {
+        const size_t total = before.size() + voice::Base64::length(audio + voice::kWavHeader) + after.size();
+        esp_err_t err = esp_http_client_open(c, static_cast<int>(total));
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Gemini: %s", esp_err_to_name(err));
+            return 0;
+        }
+        // If it stops listening halfway, it may have said why.
+        const bool sent = body(c, id, audio, before, after);
+        if (Http::interrupted()) return 0;
+        // The answer takes a while for a long recording: wait in steps, so sleep and the setup page don't have to.
+        esp_http_client_set_timeout_ms(c, 5000);
+        int64_t length = -1;
+        for (int i = 0; i < (sent ? 24 : 1); i++) {
+            length = esp_http_client_fetch_headers(c);
+            if (length != -ESP_ERR_HTTP_EAGAIN || Http::interrupted()) break;
+        }
+        const int status = esp_http_client_get_status_code(c);
+        if (length < 0 || status < 200) return 0;
+        char b[1024];
+        while (reply.size() < 256 * 1024 && !Http::interrupted()) {
+            const int n = esp_http_client_read(c, b, sizeof b);
+            if (n == -ESP_ERR_HTTP_EAGAIN) continue;
+            if (n <= 0) break;
+            reply.append(b, n);
+        }
+        if (!esp_http_client_is_complete_data_received(c)) return 0;
+        // Half a recording must never count as a transcript.
+        return sent || status != 200 ? status : 0;
+    }
+    std::string key_;
+};
+
 class App : public notes::Host {
 public:
     bool cancelled() override { return Http::interrupted(); }
@@ -198,32 +288,46 @@ std::string clock() {
 
 void syncOnce(notes::Library& library) {
     NotesSettings s;
+    voice::Config vc;
+    std::string key;
     {
         std::lock_guard lock(s_mutex);
         s = s_settings;
+        key = s_geminiKey;
+        vc.model = s_geminiModel;
         s_due = -1;
     }
-    change([](work::View& v) { v.sync.state = Sync::Running, v.sync.done = v.sync.total = 0; });
+    vc.notes = {s.vault, s.todoPath, {}};
+    vc.gemini = !key.empty();
+    vc.server = s.complete();
+    if (s.complete()) change([](work::View& v) { v.sync.state = Sync::Running, v.sync.done = v.sync.total = 0; });
     const int64_t start = nowMs();
     heap_caps_monitor_local_minimum_free_size_start();
     Http http(s);
     Card card;
     App app;
-    const notes::SyncResult r = notes::sync({s.vault, s.todoPath, notes::splitFolders(s.folders)}, http, card, app, library);
+    int sent = 0;
+    if (voicebox::anyWaiting()) {
+        Gemini gemini(key);
+        sent = voicebox::send(vc, gemini, http, Http::interrupted, [&](const std::string& c) { return app.todoContent(c); });
+    }
+    notes::SyncResult r;
+    if (s.complete() && !Http::interrupted()) r = notes::sync({s.vault, s.todoPath, notes::splitFolders(s.folders)}, http, card, app, library);
     const unsigned low = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024;
     heap_caps_monitor_local_minimum_free_size_stop();
     const bool cut = Http::interrupted();
     change([&](work::View& v) {
-        v.sync.state = cut ? Sync::Idle : r.error.empty() ? Sync::Done : Sync::Failed;
+        v.sync.state = !s.complete() ? Sync::NotSetUp : cut ? Sync::Idle : r.error.empty() ? Sync::Done : Sync::Failed;
         v.sync.error = cut ? "" : r.error;
+        if (!s.complete()) return;
         if (!cut && r.error.empty()) v.sync.last = clock(), v.sync.notice = r.notice, v.syncs++;
         else if (!r.notice.empty()) v.sync.notice = r.notice;
     });
     // Counts only; never names or contents.
     diag::log("sync: " + (cut ? std::string("interrupted") : r.error.empty() ? "done" : r.error) + ", " + std::to_string((nowMs() - start) / 1000) + " s, " +
-              std::to_string(r.fetched) + " fetched, " + std::to_string(r.removed) + " removed, " + std::to_string(library.notes.size()) +
+              std::to_string(r.fetched) + " fetched, " + std::to_string(r.removed) + " removed, " + std::to_string(sent) + " recordings sent, " + std::to_string(library.notes.size()) +
               " notes, internal memory " + std::to_string(low) + " KB lowest, stack left " + std::to_string(uxTaskGetStackHighWaterMark(nullptr)));
-    plan(cut || !r.error.empty() ? kRetryMs : kRegularMs);
+    plan(cut || !r.error.empty() || voicebox::anyWaiting() ? kRetryMs : kRegularMs);
 }
 
 void syncTask(void*) {
@@ -237,7 +341,7 @@ void syncTask(void*) {
             std::lock_guard lock(s_mutex);
             if (s_reload.exchange(false)) loaded = false;
             if (!loaded && s_view.library) library = *s_view.library, loaded = true;
-            ready = loaded && s_settings.complete() && s_due >= 0 && nowMs() >= s_due;
+            ready = loaded && (s_settings.complete() || !s_geminiKey.empty()) && s_due >= 0 && nowMs() >= s_due;
             s_syncing = ready;  // set before looking at s_busyPortal, which newSettings() sets before looking at this
         }
         if (ready && !Http::interrupted() && sd::mounted()) syncOnce(library);
@@ -253,16 +357,20 @@ void load() {
     sd::read(std::string(kFolder) + kTodoFile, base);
     sd::read(std::string(kFolder) + kEditsFile, edits);
     const NotesSettings settings = settings::notes();
+    const std::string key = settings::geminiKey(), model = settings::geminiModel();
     change([&](work::View& v) {
         s_settings = settings;
+        s_geminiKey = key, s_geminiModel = model;
+        v.gemini = !key.empty();
         s_todo.base = base;
         s_todo.unpackEdits(edits);
         v.library = library;
         v.sync.state = settings.complete() ? Sync::Idle : Sync::NotSetUp;
         showTodos();
     });
+    voicebox::load();
     ESP_LOGI(TAG, "%u notes on the card", static_cast<unsigned>(library->notes.size()));
-    if (settings.complete()) plan(0);
+    if (settings.complete() || !key.empty()) plan(0);
 }
 
 void openNote(int64_t id, int size) {
@@ -287,6 +395,7 @@ void newSettings() {
     s_busyPortal = true;
     while (s_syncing) vTaskDelay(pdMS_TO_TICKS(50));  // it still uses the old settings; it ends soon
     const NotesSettings now = settings::notes();
+    const std::string key = settings::geminiKey(), model = settings::geminiModel();
     NotesSettings old;
     {
         std::lock_guard lock(s_mutex);
@@ -296,6 +405,8 @@ void newSettings() {
     const bool otherVault = now.url != old.url || now.vault != old.vault, otherTodo = otherVault || now.todoPath != old.todoPath;
     change([&](work::View& v) {
         s_settings = now;
+        s_geminiKey = key, s_geminiModel = model;
+        v.gemini = !key.empty();
         s_reload = true;
         if (otherVault) v.library = std::make_shared<const notes::Library>();
         if (otherTodo) s_todo = {};
@@ -308,7 +419,7 @@ void newSettings() {
     if (otherTodo) saveTodos(true);
     s_busyPortal = false;
     net::start();
-    if (now.complete()) plan(0);
+    if (now.complete() || !key.empty()) plan(0);
 }
 
 void openPortal() {
@@ -347,6 +458,12 @@ void workTask(void*) {
                 break;
             }
             case Job::TextSize: settings::saveTextSize(i.size); break;
+            case Job::Beeps: settings::saveBeeps(i.size); break;
+            case Job::Recordings:
+                voicebox::saveList();
+                if (i.size) plan(0);
+                break;
+            case Job::Removed: voicebox::forget(i.id); break;
         }
     }
 }
@@ -361,7 +478,7 @@ void work::init() {
     s_queue = xQueueCreate(32, sizeof(Item));
     ESP_ERROR_CHECK(s_queue ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(xTaskCreatePinnedToCore(workTask, "work", 10240, nullptr, 4, nullptr, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
-    ESP_ERROR_CHECK(xTaskCreatePinnedToCore(syncTask, "sync", 10240, nullptr, 3, &s_syncTask, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(xTaskCreatePinnedToCore(syncTask, "sync", 14336, nullptr, 3, &s_syncTask, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }
 
 work::View work::view() {
@@ -394,3 +511,6 @@ void work::settingsChanged() { add(Job::Settings); }
 void work::connect() { add(Job::Connect); }
 void work::checkCard() { add(Job::CheckCard); }
 void work::saveTextSize(int size) { add(Job::TextSize, size); }
+void work::saveBeeps(bool on) { add(Job::Beeps, on); }
+void work::recordingsChanged(bool send) { add(Job::Recordings, send); }
+void work::recordingRemoved(int64_t id) { add(Job::Removed, 0, id); }

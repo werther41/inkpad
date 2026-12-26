@@ -33,7 +33,7 @@ try:
     issued = call("POST", "/api/token", {"clientType": "inkpad", "protocol": "rest", "client": "*", "function": "note_r,note_w", "expiredDays": 1, "vaults": vault}, web)
     token = issued if isinstance(issued, str) else issued.get("token") or sys.exit(f"no token in {list(issued)}")
     now = int(time.time() * 1000)
-    todo = "# Home\r\n- [ ] Buy milk\r\n- [ ] Buy milk and eggs\r\n\t- [ ] $1 \\d+ (a|b)\r\n- [x] Done\r\n[ ] Bare"
+    todo = "# Home\r\n- [ ] Buy milk\r\n- [ ] Buy milk and eggs\r\n\t- [ ] $1 \\d+ (a|b)\r\n- [x] Done\r\n"
     notes = [("Lists/Todo é & co.md", todo)] + [(f"Folder {'one' if i % 2 else 'two'}/Note {i}.md", f"# Note {i}\n\nText é {i}\n") for i in range(130)]
     for i, (path, content) in enumerate(notes):
         call("POST", "/api/note", {"vault": vault, "path": path, "content": content, "ctime": now - i * 1000, "mtime": now - i * 1000}, web)

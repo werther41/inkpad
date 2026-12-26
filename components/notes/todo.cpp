@@ -9,9 +9,8 @@ namespace {
 size_t boxAt(const std::string& l) {
     size_t i = l.find_first_not_of(" \t");
     if (i == std::string::npos) return i;
-    const bool bare = l[i] == '[';  // "[ ] text": not a task to Obsidian, but clearly meant as one in a todo file
     if (l[i] == '-' || l[i] == '*' || l[i] == '+') i++;
-    else if (!bare) {
+    else {
         const size_t digits = i;
         while (i < l.size() && isdigit(static_cast<unsigned char>(l[i]))) i++;
         if (i == digits || i >= l.size() || (l[i] != '.' && l[i] != ')')) return std::string::npos;
@@ -19,7 +18,7 @@ size_t boxAt(const std::string& l) {
     }
     const size_t gap = i;
     while (i < l.size() && (l[i] == ' ' || l[i] == '\t')) i++;
-    if ((i == gap && !bare) || i + 3 >= l.size() || l[i] != '[' || l[i + 2] != ']' || (l[i + 3] != ' ' && l[i + 3] != '\t')) return std::string::npos;
+    if (i == gap || i + 3 >= l.size() || l[i] != '[' || l[i + 2] != ']' || (l[i + 3] != ' ' && l[i + 3] != '\t')) return std::string::npos;
     return i + 1;
 }
 
@@ -121,7 +120,6 @@ bool TodoFile::toggle(const std::string& line) {
             std::swap(e.from, e.to);
             return true;
         }
-    if (count(now, to, lines)) return false;  // would make two lines alike
     edits.push_back({line, to});
     return true;
 }
@@ -159,7 +157,7 @@ Match prepare(const std::string& s, const Edit& e, std::string& find, std::strin
     size_t at = 0;
     const int n = count(s, e.from, lines, &at);
     if (n > 1) return Match::Twice;
-    if (!n) return count(s, e.to, lines) == 1 ? Match::AlreadyDone : Match::Gone;
+    if (!n) return count(s, e.to, lines) ? Match::AlreadyDone : Match::Gone;
     // Start with the line and its line endings, then take in neighbours until it is unmistakable.
     size_t first = at, last = at;
     while (true) {

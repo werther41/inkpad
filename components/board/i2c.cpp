@@ -9,7 +9,7 @@ struct Device {
     uint8_t address;
     i2c_master_dev_handle_t handle;
 };
-Device s_devices[] = {{0x34, nullptr}, {0x51, nullptr}};  // power chip, clock
+Device s_devices[] = {{0x34, nullptr}, {0x51, nullptr}, {0x18, nullptr}};  // power chip, clock, sound
 
 i2c_master_dev_handle_t find(uint8_t address) {
     for (auto& d : s_devices)

@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -37,6 +38,11 @@ NotesSettings notes();
 bool saveNotes(const NotesSettings& s);
 int textSize();
 void saveTextSize(int size);
+std::string geminiKey();
+std::string geminiModel();
+bool saveGemini(const std::string& key, const std::string& model);
+bool beeps();
+void saveBeeps(bool on);
 }  // namespace settings
 
 namespace net {
@@ -71,6 +77,36 @@ void unwatchTask();
 uint32_t lowestStack();
 }  // namespace diag
 
+// Recording, playback and the list of recordings.
+namespace voicebox {
+struct View {
+    std::shared_ptr<const voice::Recordings> recordings;
+    RecorderState rec;
+    int64_t playing = 0, transcribing = 0;
+};
+void init(bool beeps);
+View view();
+void startRecording();  // ends by itself when BOOT is let go
+void play(int64_t id);
+void stopPlaying();
+void setBeeps(bool on);
+void stop();  // before sleep or power off; waits until a recording is saved
+// These change what is shown at once. saveList() or forget() must follow, on a task that may wait for the card.
+void keep(int64_t id, voice::Kind k);
+void setKind(int64_t id, voice::Kind k);
+void retry(int64_t id);
+void remove(int64_t id);
+// These wait for the card or the network.
+void load();
+void saveList();
+void forget(int64_t id);  // deletes the audio
+bool anyWaiting();
+int64_t audioBytes(int64_t id);
+size_t readAudio(int64_t id, size_t offset, void* data, size_t size);
+int send(const voice::Config& c, voice::Cloud& cloud, notes::Api& api, const std::function<bool()>& cancelled,
+         const std::function<bool(const std::string&)>& todoContent);
+}  // namespace voicebox
+
 // Everything slow happens here, on two tasks of its own, so the screen and buttons never wait for the card or the network.
 namespace work {
 struct View {  // what the screens show; copied quickly
@@ -81,6 +117,7 @@ struct View {  // what the screens show; copied quickly
     SyncInfo sync;
     Portal portal = Portal::Off;
     int sdTotalMb = 0, sdFreeMb = 0;
+    bool gemini = false;
     int syncs = 0;  // finished since it was switched on
 };
 void init();
@@ -94,6 +131,9 @@ void settingsChanged();   // after the setup page was used
 void connect();
 void checkCard();
 void saveTextSize(int size);
+void saveBeeps(bool on);
+void recordingsChanged(bool send);       // saves the list, and perhaps sends what is waiting
+void recordingRemoved(int64_t id);
 }  // namespace work
 
 // Presses buttons by itself; see NavTest.

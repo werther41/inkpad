@@ -44,8 +44,8 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
 2. Muse connection test: does it fit in memory? (0.2.0, installed 2026-12-26; paired and message answered in 8 s and 4 s with the real app and service.
    Free internal memory fell from 197 KB to 10 KB meanwhile. 0.2.1, installed the same day, should fix it; needs one more
    test message to confirm. See muse.md.)
-3. Notes and todos
-4. Voice notes
+3. Notes and todos (0.3.0, tested on the Mac 2026-12-26, not yet on the device. See notes.md.)
+4. Voice notes (0.4.0, tested on the Mac 2026-12-26, not yet on the device. See voice.md.)
 5. Books
 6. Full Muse chat
 

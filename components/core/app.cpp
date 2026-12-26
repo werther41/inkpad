@@ -12,9 +12,11 @@ struct HomeRow {
     const char* name;
     Screen screen;
 };
-constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Muse", Screen::Muse}, {"Setup", Screen::Setup}};
+constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Recordings", Screen::Recordings}, {"Muse", Screen::Muse}, {"Setup", Screen::Setup}};
 constexpr HomeRow kTools[] = {{"Stability test", Screen::Soak}, {"Screen test", Screen::NavTest}, {"Device check", Screen::Check}};
-constexpr int kHomeRows = 4, kToolRows = 3, kSetupRows = 4, kRecent = 4;
+constexpr int kHomeRows = 5, kToolRows = 3, kSetupRows = 5, kRecent = 4;
+constexpr int64_t kChooseMs = 30 * 1000;
+enum Row { OpenNoteRow, PlayRow, KindRow, TryRow, DeleteRow };
 
 std::string num(long v) { return std::to_string(v); }
 
@@ -210,10 +212,11 @@ void drawHome(Canvas& c, const Model& m, int sel) {
     c.fill(M, 312, kWidth - 2 * M, 2);
     y = 358;
     const int total = m.library ? static_cast<int>(m.library->notes.size()) : 0;
-    const std::string right[] = {open ? num(open) + " open" : "", total ? num(total) + (total == 1 ? " note" : " notes") : "", "",
+    const std::string right[] = {open ? num(open) + " open" : "", total ? num(total) + (total == 1 ? " note" : " notes") : "",
+                                 m.recordings && m.recordings->waiting() ? num(m.recordings->waiting()) + " waiting" : "", "",
                                  m.crashReports ? num(m.crashReports) + (m.crashReports == 1 ? " crash report" : " crash reports") : ""};
     for (int i = 0; i < kHomeRows; i++, y += 66) menuRow(c, y, kHome[i].name, right[i], i == sel);
-    if (!m.sync.notice.empty()) paragraph(c, 640, m.sync.notice, fonts::r24, 32);
+    if (!m.sync.notice.empty()) paragraph(c, 676, m.sync.notice, fonts::r24, 32);
     hints(c, {"Up/Down: move", "Press: open"});
 }
 
@@ -412,8 +415,8 @@ void drawSetup(Canvas& c, const Model& m, int sel) {
     const SyncInfo& s = m.sync;
     const std::string right[] = {
         s.state == Sync::Running ? (s.total ? num(s.done) + " of " + num(s.total) : "Syncing") : s.state == Sync::NotSetUp ? "Not set up" : s.last,
-        "", kSizeNames[std::clamp(m.textSize, 0, 3)], ""};
-    const char* names[] = {"Sync now", m.wifi == Wifi::NotSetUp ? "Set up Wi-Fi" : "Open setup page", "Text size", "Tests and checks"};
+        "", kSizeNames[std::clamp(m.textSize, 0, 3)], m.beeps ? "On" : "Off", ""};
+    const char* names[] = {"Sync now", m.wifi == Wifi::NotSetUp ? "Set up Wi-Fi" : "Open setup page", "Text size", "Recording beeps", "Tests and checks"};
     int y = 150;
     for (int i = 0; i < kSetupRows; i++, y += 66) menuRow(c, y, names[i], right[i], i == sel);
     c.fill(M, y - 20, kWidth - 2 * M, 2);
@@ -424,6 +427,7 @@ void drawSetup(Canvas& c, const Model& m, int sel) {
     else if (m.wifi == Wifi::Failed) y = paragraph(c, y, "Couldn't connect. Check the password, and that the network is 2.4 GHz.", fonts::b26);
     else if (m.wifi == Wifi::NotSetUp) y = paragraph(c, y, "Choose your Wi-Fi from your phone or Mac.");
     else if (s.state == Sync::NotSetUp) y = paragraph(c, y, "Add your notes server on the setup page.");
+    else if (!m.gemini) y = paragraph(c, y, "Add a Gemini key on the setup page to transcribe recordings.");
     if (s.state == Sync::Failed) y = paragraph(c, y, s.error, fonts::b26);
     if (!s.notice.empty()) paragraph(c, y, s.notice, fonts::b26);
     hints(c, {"Up/Down: move", "Press: select", "Hold: back"});
@@ -519,8 +523,8 @@ void drawStandby(Canvas& c, const Model& m) {
 }  // namespace
 
 const char* screenName(Screen s) {
-    static const char* const names[] = {"Home", "Todos", "Notes", "Folder", "Note", "Muse", "Setup", "Tests", "Stability test", "Screen test",
-                                        "Device check", "Text size", "Power menu", "Standby", "Powered off", "Battery empty"};
+    static const char* const names[] = {"Home", "Todos", "Notes", "Folder", "Note", "Recordings", "Recording details", "Muse", "Setup", "Tests", "Stability test", "Screen test",
+                                        "Device check", "Text size", "Recording", "Recording saved", "Power menu", "Standby", "Powered off", "Battery empty"};
     return names[static_cast<int>(s)];
 }
 
@@ -614,21 +618,209 @@ void App::drawNote(Canvas& c, const Model& m) const {
     hints(c, {"Up/Down: page", "Hold: back"});
 }
 
+static std::string clockText(int s) {
+    char b[16];
+    snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60);
+    return b;
+}
+static std::string recordedAt(const voice::Recording& r, time_t now) {
+    if (!r.when) return "Recording " + num(r.id);
+    const time_t t = static_cast<time_t>(r.when);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    char b[16];
+    strftime(b, sizeof b, "%I:%M %p", &tm);
+    const std::string time = b[0] == '0' ? b + 1 : b, day = when(r.when * 1000, now);
+    return (day == time ? "Today" : day) + ", " + time;
+}
+static std::string recordingStatus(const Model& m, const voice::Recording& r) {
+    using voice::Kind, voice::Stage;
+    const bool note = r.kind == Kind::Note;
+    if (r.stage == Stage::Saved) return note ? "Saved to Inbox" : num(r.items.size()) + (r.items.size() == 1 ? " todo on your list" : " todos on your list");
+    if (r.id == m.transcribing) return "Transcribing now";
+    if (r.failed) return "Needs your attention";
+    if (r.stage == Stage::Waiting && !m.gemini) return "Needs a Gemini key";
+    if (m.sync.state == Sync::NotSetUp && r.stage == Stage::Ready) return "Needs your notes server";
+    if (m.wifi != Wifi::Connected) return "Waiting for Wi-Fi";
+    if (!r.error.empty()) return "Will try again";
+    return r.stage == Stage::Ready ? "Waiting to be sent" : "Waiting";
+}
+
+void App::drawRecording(Canvas& c, const Model& m) const {
+    const RecorderState& r = m.rec;
+    if (r.phase == RecorderState::Failed) {
+        title(c, "Not recorded");
+        paragraph(c, 146, r.error);
+        hints(c, {"Press: back"});
+        return;
+    }
+    c.fill(M, 190, kWidth - 2 * M, 280);
+    for (int dy = -17; dy <= 17; dy++)
+        for (int dx = -17; dx <= 17; dx++)
+            if (dx * dx + dy * dy <= 17 * 17) c.set(kWidth / 2 + dx, 250 + dy, false);
+    c.text(kWidth / 2, 322, r.phase == RecorderState::Saving ? "Saving" : "Recording", fonts::b42, Align::Center, false);
+    // The screen takes over half a second to change, so it counts in steps of 10 seconds.
+    c.text(kWidth / 2, 402, clockText(r.seconds / 10 * 10), fonts::r44, Align::Center, false);
+    c.text(kWidth / 2, 540, "Release BOOT to stop", fonts::b30, Align::Center);
+    c.text(kWidth / 2, 590, "5 minute limit", fonts::r26, Align::Center);
+}
+
+void App::drawRecorded(Canvas& c, const Model& m) const {
+    title(c, "Recording saved");
+    c.text(M, 137, clockText(m.rec.seconds) + " long, kept on the SD card", fonts::r26);
+    const char* const rows[][2] = {{"Note", "Transcribe to a new note in Inbox"}, {"Todo", "Add to your todo list"}, {"Discard", "Delete this recording"}};
+    for (int i = 0, y = 190; i < 3; i++, y += 124) {
+        const bool on = i == sel_;
+        if (on) c.fill(M, y, kWidth - 2 * M, 105);
+        else c.frame(M, y, kWidth - 2 * M, 105, 3);
+        c.text(M + 22, y + 36, rows[i][0], fonts::b34, Align::Left, !on);
+        c.text(M + 22, y + 76, rows[i][1], fonts::r24, Align::Left, !on);
+    }
+    paragraph(c, 602, "If you don't choose, it becomes a note after 30 seconds.");
+    hints(c, {"Up/Down: move", "Press: choose"});
+}
+
+void App::drawRecordings(Canvas& c, const Model& m) const {
+    const int count = m.recordings ? static_cast<int>(m.recordings->list.size()) : 0;
+    title(c, "Recordings", count ? num(count) + " saved" : "");
+    if (!count) {
+        if (!m.sdOk) paragraph(c, 146, "No SD card found. Turn inkpad off, insert one, then turn it on.");
+        else paragraph(c, 146, m.recordings ? "Hold BOOT and talk to record a note or a todo." : "Reading the SD card…");
+        hints(c, {"Hold middle button: back"});
+        return;
+    }
+    c.fill(M, 116, kWidth - 2 * M, 1);
+    int top = 126;
+    const int waiting = m.recordings->waiting();
+    const char* why = !waiting ? "" : !m.gemini ? "Add a Gemini key on the setup page" : m.wifi != Wifi::Connected ? "No Wi-Fi" : "";
+    if (*why) {
+        c.frame(M, 130, kWidth - 2 * M, 76, 2);
+        c.text(M + 16, 154, why, fonts::b24);
+        c.text(M + 16, 185, num(waiting) + " waiting. The audio is safe.", fonts::r22);
+        top = 218;
+    }
+    const int sel = std::clamp(sel_, 0, count - 1);
+    const Range r = screenful(std::vector<int>(count, 82), sel, kHeight - 80 - top);
+    for (int i = r.begin, y = top + 28; i < r.end; i++, y += 82) {
+        const auto& x = m.recordings->list[i];
+        const bool on = i == sel;
+        if (on) c.fill(12, y - 26, kWidth - 24, 78);
+        const int w = c.text(kRight - 4, y, clockText(x.seconds), fonts::r22, Align::Right, !on);
+        const std::string name = x.name();
+        c.text(M + 4, y, ellipsize(name.empty() ? recordedAt(x, m.now) : name, fonts::b30, kWidth - 2 * M - w - 24), fonts::b30, Align::Left, !on);
+        c.text(M + 4, y + 34, (x.kind == voice::Kind::Note ? "Note: " : "Todo: ") + recordingStatus(m, x), fonts::r22, Align::Left, !on);
+    }
+    more(c, r, count);
+    hints(c, {"Up/Down: move", "Press: open", "Hold: back"});
+}
+
+std::vector<int> App::recordingRows(const Model& m, const voice::Recording& r) const {
+    std::vector<int> rows;
+    if (r.stage == voice::Stage::Saved) {
+        if (r.kind == voice::Kind::Note && m.library)
+            for (const auto& n : m.library->notes)
+                if (n.path == r.path) {
+                    rows.push_back(OpenNoteRow);
+                    break;
+                }
+    } else if (r.failed) {
+        rows.push_back(TryRow);
+    }
+    rows.push_back(PlayRow);
+    if (r.stage == voice::Stage::Waiting && r.id != m.transcribing) rows.push_back(KindRow);
+    if (r.stage != voice::Stage::Saved && !r.failed) rows.push_back(TryRow);
+    rows.push_back(DeleteRow);
+    return rows;
+}
+
+void App::drawOneRecording(Canvas& c, const Model& m) const {
+    const voice::Recording* r = m.recordings ? m.recordings->find(recording_) : nullptr;
+    if (!r) {
+        title(c, "Recording");
+        paragraph(c, 146, m.recordings ? "This recording has been deleted." : "Reading the SD card…");
+        hints(c, {"Hold middle button: back"});
+        return;
+    }
+    const bool saved = r->stage == voice::Stage::Saved, note = r->kind == voice::Kind::Note;
+    const std::string at = recordedAt(*r, m.now), name = note && !r->title.empty() ? r->title : note || r->items.empty() ? at : "Todos";
+    c.text(M, 86, ellipsize(name, textWidth(name, fonts::b42) > kWidth - 2 * M ? fonts::b30 : fonts::b42, kWidth - 2 * M), textWidth(name, fonts::b42) > kWidth - 2 * M ? fonts::b30 : fonts::b42);
+    c.text(M, 126, (name == at ? "" : at + ", ") + clockText(r->seconds) + " long", fonts::r24);
+    c.text(M, 160, recordingStatus(m, *r), fonts::b24);
+    c.fill(M, 186, kWidth - 2 * M, 1);
+    const auto rows = recordingRows(m, *r);
+    int y = kHeight - 52 - static_cast<int>(rows.size()) * 56;
+    const int bottom = y - (saved ? 44 : 12);
+    std::string text = r->text;
+    for (const auto& i : r->items) text += "• " + i + "\n";
+    if (r->stage == voice::Stage::Waiting) {
+        text = r->id == m.transcribing ? "Gemini is listening to it." : !r->error.empty() ? r->error : !m.gemini ? "Add a Gemini key on the setup page to have it transcribed."
+             : m.wifi != Wifi::Connected ? "It will be transcribed next time inkpad is awake and has Wi-Fi." : "It will be transcribed soon.";
+        text += "\n\nThe audio is safe on the SD card.";
+    } else if (!saved && !r->error.empty()) {
+        text = r->error + "\n\n" + text;
+    }
+    std::vector<std::string> lines;
+    for (size_t from = 0; from < text.size() && lines.size() < 30;) {
+        const size_t end = std::min(text.find('\n', from), text.size());
+        if (end > from)
+            for (auto& l : wrapText(text.substr(from, end - from), fonts::r30, kWidth - 2 * M)) lines.push_back(std::move(l));
+        else lines.push_back("");
+        from = end + 1;
+    }
+    int line = 222;
+    for (size_t i = 0; i < lines.size(); i++) {
+        const int step = lines[i].empty() ? 16 : 38;
+        const bool cut = line + 38 + 20 > bottom && i + 1 < lines.size();
+        c.text(M, line, cut ? ellipsize(lines[i] + " …", fonts::r30, kWidth - 2 * M) : lines[i], fonts::r30);
+        if (cut) break;
+        line += step;
+    }
+    c.fill(M, bottom, kWidth - 2 * M, 1);
+    if (saved && r->when) {
+        const time_t gone = static_cast<time_t>(r->when) + 30 * 24 * 3600;
+        struct tm tm;
+        localtime_r(&gone, &tm);
+        char b[40];
+        strftime(b, sizeof b, "Audio is deleted on %b ", &tm);
+        c.text(M, y - 20, b + num(tm.tm_mday), fonts::r22);
+    }
+    const int sel = std::clamp<int>(sel_, 0, rows.size() - 1);
+    for (int i = 0; i < static_cast<int>(rows.size()); i++, y += 56) {
+        const bool on = i == sel;
+        std::string left, right;
+        switch (rows[i]) {
+            case OpenNoteRow: left = "Open note"; break;
+            case PlayRow: left = m.playing == r->id ? "Stop playing" : "Play audio", right = clockText(r->seconds); break;
+            case KindRow: left = "Save as", right = note ? "Note" : "Todo"; break;
+            case TryRow: left = r->failed ? "Try again" : "Try now", right = m.wifi == Wifi::Connected ? "" : "no Wi-Fi"; break;
+            default:
+                left = sure_ && on ? "Press again to delete" : saved ? "Delete audio" : "Delete recording";
+                right = saved ? (note ? "note is kept" : "todos are kept") : "";
+        }
+        if (on) c.fill(12, y, kWidth - 24, 54);
+        c.text(M + 4, y + 27, left, fonts::b30, Align::Left, !on);
+        c.text(kRight - 4, y + 27, right, fonts::r22, Align::Right, !on);
+    }
+    hints(c, {"Up/Down: move", "Press: select", "Hold: back"});
+}
+
 void App::show(Screen s) {
     if (s != Screen::Todos) kept_.clear();
     screen_ = s;
     message_.clear();
     todoKey_.clear();
-    sel_ = s == Screen::Home ? homeSel_ : s == Screen::Setup ? setupSel_ : s == Screen::Tools ? toolsSel_ : s == Screen::Notes ? listSel_ : s == Screen::Folder ? folderSel_ : 0;
+    sel_ = s == Screen::Home ? homeSel_ : s == Screen::Setup ? setupSel_ : s == Screen::Tools ? toolsSel_ : s == Screen::Notes ? listSel_ : s == Screen::Folder ? folderSel_ : s == Screen::Recordings ? recSel_ : 0;
+    sure_ = false;
 }
 
 Place App::place() const {
     Place p;
-    const Screen s = screen_ == Screen::PowerMenu ? before_ : screen_;
+    const auto shown = [&](Screen x) { return x == Screen::Recording || x == Screen::Recorded ? recFrom_ : x; };
+    const Screen s = shown(screen_ == Screen::PowerMenu ? before_ : screen_);
     p.screen = static_cast<uint8_t>(s);
     p.from = static_cast<uint8_t>(from_);
     p.home = homeSel_, p.setup = setupSel_, p.tools = toolsSel_, p.list = listSel_, p.folderSel = folderSel_, p.page = page_;
-    p.note = note_;
+    p.note = note_, p.recording = recording_;
     if (folder_.size() < sizeof p.folder) std::copy(folder_.begin(), folder_.end(), p.folder);
     else if (s == Screen::Folder || (s == Screen::Note && from_ == Screen::Folder)) p.screen = static_cast<uint8_t>(Screen::Notes);
     return p;
@@ -636,7 +828,7 @@ Place App::place() const {
 
 void App::restore(const Place& p) {
     const Screen s = static_cast<Screen>(p.screen), from = static_cast<Screen>(p.from);
-    if (s > Screen::TextSizes || (from != Screen::Notes && from != Screen::Folder) || p.page < 0) return;
+    if (s > Screen::TextSizes || (from != Screen::Notes && from != Screen::Folder && from != Screen::OneRecording) || p.page < 0) return;
     const auto row = [](int v, int count) { return v >= 0 && v < count ? v : 0; };
     homeSel_ = row(p.home, kHomeRows);
     setupSel_ = row(p.setup, kSetupRows);
@@ -645,15 +837,15 @@ void App::restore(const Place& p) {
     folderSel_ = row(p.folderSel, 10000);
     folder_.assign(p.folder, std::find(p.folder, p.folder + sizeof p.folder, '\0'));
     from_ = from;
-    note_ = p.note;
+    note_ = p.note, recording_ = p.recording;
     show(s);
     page_ = p.page;
 }
 
 uint32_t App::idleLimitMs(const Model& m) const {
-    if (m.soak.running || m.nav.running) return 0;
+    if (m.soak.running || m.nav.running || m.rec.busy() || m.playing) return 0;
     if (m.portal == Portal::Open || m.portal == Portal::Opening || m.muse.busy()) return 10 * kMinute;
-    if (m.sync.state == Sync::Running) return 45 * kMinute;  // the first sync can take a while
+    if (m.sync.state == Sync::Running || m.transcribing) return 45 * kMinute;  // the first sync can take a while
     return (screen_ == Screen::Note ? 15 : 5) * kMinute;
 }
 
@@ -663,6 +855,40 @@ Action App::open(int64_t id, Screen from) {
     page_ = 0;
     show(Screen::Note);
     return Action::OpenNote;
+}
+
+Action App::record(const Model& m) {
+    // Not where the microphone, the memory or the button itself is needed for something else.
+    if (screen_ == Screen::Check || screen_ == Screen::PowerMenu || screen_ == Screen::Muse || m.muse.busy() || m.soak.running || m.nav.running ||
+        m.portal == Portal::Open || m.portal == Portal::Opening || m.rec.busy())
+        return Action::None;
+    if (screen_ != Screen::Recording && screen_ != Screen::Recorded) recFrom_ = screen_, recFromSel_ = sel_;
+    show(Screen::Recording);
+    return Action::StartRecording;
+}
+
+Action App::keep(voice::Kind k) {
+    kind_ = k;
+    leaveRecorder();
+    return Action::KeepRecording;
+}
+
+void App::leaveRecorder() {
+    show(recFrom_);
+    sel_ = recFromSel_;
+}
+
+Action App::tick(const Model& m) {
+    if (screen_ == Screen::Recording && m.rec.phase == RecorderState::Done) {
+        recording_ = m.rec.id;
+        askedAt_ = m.up;
+        show(Screen::Recorded);
+    } else if (screen_ == Screen::Recording && m.rec.phase == RecorderState::Off) {
+        leaveRecorder();
+    } else if (screen_ == Screen::Recorded && m.up - askedAt_ >= kChooseMs) {
+        return keep(voice::Kind::Note);
+    }
+    return Action::None;
 }
 
 Action App::select(const Model& m) {
@@ -708,12 +934,47 @@ Action App::select(const Model& m) {
             folderSel_ = std::clamp<int>(sel_, 0, list.size() - 1);
             return open(list[folderSel_]->id, Screen::Folder);
         }
+        case Screen::Recordings: {
+            if (!m.recordings || m.recordings->list.empty()) return Action::None;
+            recSel_ = std::clamp<int>(sel_, 0, m.recordings->list.size() - 1);
+            recording_ = m.recordings->list[recSel_].id;
+            show(Screen::OneRecording);
+            return Action::None;
+        }
+        case Screen::OneRecording: {
+            const voice::Recording* r = m.recordings ? m.recordings->find(recording_) : nullptr;
+            if (!r) return Action::None;
+            const auto rows = recordingRows(m, *r);
+            const int row = rows[std::clamp<int>(sel_, 0, rows.size() - 1)];
+            if (row != DeleteRow) sure_ = false;
+            switch (row) {
+                case OpenNoteRow:
+                    for (const auto& n : m.library->notes)
+                        if (n.path == r->path) return open(n.id, Screen::OneRecording);
+                    return Action::None;
+                case PlayRow: return m.playing ? Action::StopPlaying : Action::Play;
+                case KindRow: kind_ = r->kind == voice::Kind::Note ? voice::Kind::Todo : voice::Kind::Note; return Action::SetKind;
+                case TryRow: return Action::RetryRecording;
+                default:
+                    if (r->stage != voice::Stage::Saved && !sure_) return sure_ = true, Action::None;
+                    show(Screen::Recordings);
+                    return Action::DeleteRecording;
+            }
+        }
+        case Screen::Recorded:
+            if (sel_ < 2) return keep(sel_ ? voice::Kind::Todo : voice::Kind::Note);
+            leaveRecorder();
+            return Action::DeleteRecording;
+        case Screen::Recording:
+            if (!m.rec.busy()) leaveRecorder();
+            return Action::None;
         case Screen::Setup:
             if (m.portal == Portal::Open || m.portal == Portal::Opening) return Action::None;
             setupSel_ = sel_;
             if (sel_ == 0) return m.sync.state == Sync::NotSetUp ? Action::None : Action::SyncNow;
             if (sel_ == 1) return Action::StartPortal;
             if (sel_ == 2) size_ = std::clamp(m.textSize, 0, kTextSizes - 1);
+            if (sel_ == 3) return Action::SwitchBeeps;
             show(sel_ == 2 ? Screen::TextSizes : Screen::Tools);
             return Action::None;
         case Screen::Tools:
@@ -754,6 +1015,12 @@ Action App::back(const Model& m) {
         case Screen::Tools: show(Screen::Setup); return Action::None;
         case Screen::TextSizes: show(Screen::Setup); return Action::SaveTextSize;
         case Screen::Folder: show(Screen::Notes); return Action::None;
+        case Screen::OneRecording: show(Screen::Recordings); return m.playing ? Action::StopPlaying : Action::None;
+        case Screen::Recordings: recSel_ = 0; break;
+        case Screen::Recorded: return keep(voice::Kind::Note);
+        case Screen::Recording:
+            if (!m.rec.busy()) leaveRecorder();
+            return Action::None;
         case Screen::Note: show(from_); return Action::None;
         case Screen::Setup:
             if (m.portal == Portal::Open || m.portal == Portal::Opening) return Action::StopPortal;
@@ -779,6 +1046,15 @@ void App::move(int step, const Model& m) {
         case Screen::Home: within(kHomeRows); homeSel_ = sel_; break;
         case Screen::Tools: within(kToolRows); toolsSel_ = sel_; break;
         case Screen::PowerMenu: within(2); break;
+        case Screen::Recorded: within(3); break;
+        case Screen::Recordings:
+            if (m.recordings) within(static_cast<int>(m.recordings->list.size()));
+            recSel_ = sel_;
+            break;
+        case Screen::OneRecording:
+            sure_ = false;
+            if (const auto* r = m.recordings ? m.recordings->find(recording_) : nullptr) within(static_cast<int>(recordingRows(m, *r).size()));
+            break;
         case Screen::Setup:
             if (m.portal == Portal::Off || m.portal == Portal::Failed) within(kSetupRows), setupSel_ = sel_;
             break;
@@ -820,7 +1096,9 @@ Action App::onButton(const ButtonEvent& e, const Model& m) {
     }
     if (e.press == Press::Release) return Action::None;
     message_.clear();
+    if (screen_ == Screen::Recording && m.rec.busy()) return Action::None;  // letting go of BOOT ends it
     switch (e.button) {
+        case Button::Boot: return e.press == Press::Hold ? record(m) : Action::None;
         case Button::Power:
             if (e.press == Press::Hold && screen_ != Screen::PowerMenu) {
                 before_ = screen_;
@@ -859,6 +1137,10 @@ void App::render(Canvas& c, const Model& m) const {
             break;
         }
         case Screen::Folder: drawFolder(c, m, folder_, sel_); break;
+        case Screen::Recordings: drawRecordings(c, m); break;
+        case Screen::OneRecording: drawOneRecording(c, m); break;
+        case Screen::Recording: drawRecording(c, m); break;
+        case Screen::Recorded: drawRecorded(c, m); break;
         case Screen::Soak: drawSoak(c, m); break;
         case Screen::NavTest: drawNavTest(c, m); break;
         case Screen::Check: drawCheck(c, m, presses_, bootHeld_); break;

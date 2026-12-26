@@ -9,6 +9,7 @@
 #include "core/soak.h"
 #include "notes/library.h"
 #include "notes/todo.h"
+#include "voice/recordings.h"
 
 enum class Wifi { NotSetUp, Off, Connecting, Connected, Failed };
 enum class Portal { Off, Opening, Open, Failed };
@@ -30,6 +31,15 @@ struct SyncInfo {
     int waiting = 0;          // ticks not sent yet
     int done = 0, total = 0;  // notes to fetch in this sync
     std::string last;         // "2:10 PM", empty if not since it was switched on
+};
+
+// The microphone.
+struct RecorderState {
+    enum Phase { Off, Starting, Running, Saving, Done, Failed } phase = Off;
+    int seconds = 0;
+    int64_t id = 0;      // the finished recording
+    std::string error;
+    bool busy() const { return phase == Starting || phase == Running || phase == Saving; }
 };
 
 // Presses buttons by itself, thousands of times, to find screens that stop responding.
@@ -64,35 +74,44 @@ struct Model {
     std::shared_ptr<const std::vector<notes::Todo>> todos;  // null until read from the card
     std::shared_ptr<const Document> doc;                    // the note opened last
     int64_t docFailed = 0;                                  // a note that couldn't be opened
+    int64_t up = 0;  // milliseconds since it was switched on
+    RecorderState rec;
+    std::shared_ptr<const voice::Recordings> recordings;    // null until read from the card
+    int64_t playing = 0, transcribing = 0;                  // which recording
+    bool gemini = false, beeps = true;
 };
 
 enum class Screen : uint8_t {
-    Home, Todos, Notes, Folder, Note, Muse, Setup, Tools, Soak, NavTest, Check, TextSizes,  // those up to here can be returned to
-    PowerMenu, Standby, PoweredOff, BatteryEmpty
+    Home, Todos, Notes, Folder, Note, Recordings, OneRecording, Muse, Setup, Tools, Soak, NavTest, Check, TextSizes,  // those up to here can be returned to
+    Recording, Recorded, PowerMenu, Standby, PoweredOff, BatteryEmpty
 };
 const char* screenName(Screen s);
 std::string changedText(int64_t ms, time_t now);  // "Changed today, 2:05 PM"
 enum class Action {
     None, Sleep, PowerOff, StartPortal, StopPortal, StartSoak, StopSoak, StartNavTest, StopNavTest, RefreshCheck,
-    MusePair, MuseConfirm, MuseTest, MuseCancel, OpenNote, TickTodo, SyncNow, SaveTextSize
+    MusePair, MuseConfirm, MuseTest, MuseCancel, OpenNote, TickTodo, SyncNow, SaveTextSize, SwitchBeeps,
+    StartRecording, KeepRecording, DeleteRecording, SetKind, RetryRecording, Play, StopPlaying
 };
 
 // Where the person is. Plain data, because it is kept through sleep.
 struct Place {
     uint8_t screen = 0, from = 0;
     int16_t home = 0, setup = 0, tools = 0, list = 0, folderSel = 0, page = 0;
-    int64_t note = 0;
+    int64_t note = 0, recording = 0;
     char folder[120] = {};
 };
 
 class App {
 public:
     Action onButton(const ButtonEvent& e, const Model& m);
+    Action tick(const Model& m);  // call before drawing: follows the recorder
     void render(Canvas& c, const Model& m) const;
     Screen screen() const { return screen_; }
     int selected() const { return sel_; }
     int64_t noteId() const { return note_; }               // for OpenNote
     const std::string& todoLine() const { return tick_; }  // for TickTodo
+    int64_t recordingId() const { return recording_; }     // for the recording actions
+    voice::Kind kind() const { return kind_; }             // for KeepRecording and SetKind
     int textSize() const { return size_; }                 // for SaveTextSize
     void say(const std::string& s) { message_ = s; }       // shown until the next press
     void show(Screen s);
@@ -101,10 +120,12 @@ public:
     uint32_t idleLimitMs(const Model& m) const;  // 0 = stay awake
 
 private:
-    Screen screen_ = Screen::Home, before_ = Screen::Home, from_ = Screen::Notes;
-    int sel_ = 0, homeSel_ = 0, setupSel_ = 0, toolsSel_ = 0, listSel_ = 0, folderSel_ = 0, beforeSel_ = 0;
+    Screen screen_ = Screen::Home, before_ = Screen::Home, from_ = Screen::Notes, recFrom_ = Screen::Home;
+    int sel_ = 0, homeSel_ = 0, setupSel_ = 0, toolsSel_ = 0, listSel_ = 0, folderSel_ = 0, beforeSel_ = 0, recSel_ = 0, recFromSel_ = 0;
     int size_ = 1, page_ = 0;
-    int64_t note_ = 0;
+    int64_t note_ = 0, recording_ = 0, askedAt_ = 0;
+    voice::Kind kind_ = voice::Kind::Note;
+    bool sure_ = false;  // pressed Delete once
     std::string folder_, tick_, message_;
     std::string todoKey_;             // the selected todo, which can move when the file changes
     std::vector<std::string> kept_;   // ticked during this visit, so still shown
@@ -113,6 +134,14 @@ private:
     Action select(const Model& m);
     Action back(const Model& m);
     Action open(int64_t id, Screen from);
+    Action record(const Model& m);
+    Action keep(voice::Kind k);
+    void leaveRecorder();
+    std::vector<int> recordingRows(const Model& m, const voice::Recording& r) const;
+    void drawRecording(Canvas& c, const Model& m) const;
+    void drawRecorded(Canvas& c, const Model& m) const;
+    void drawRecordings(Canvas& c, const Model& m) const;
+    void drawOneRecording(Canvas& c, const Model& m) const;
     void move(int step, const Model& m);
     std::vector<int> visibleTodos(const Model& m) const;
     int todoIndex(const Model& m, const std::vector<int>& visible) const;

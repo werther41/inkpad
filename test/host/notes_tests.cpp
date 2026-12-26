@@ -1,5 +1,6 @@
 // The notes, todos and sync, against a stand-in for the Fast Note Sync server.
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <random>
@@ -7,7 +8,9 @@
 #include "check.h"
 #include "core/app.h"
 #include "core/text.h"
+#include "notes/server.h"
 #include "notes/sync.h"
+#include "voice/wav.h"
 
 using namespace notes;
 
@@ -82,19 +85,7 @@ void testTodo() {
     const std::string first = "- [ ] a\nx\n  - [ ] a\ny\n";  // the first line has no line ending before it
     CHECK(prepare(first, {"- [ ] a", "- [x] a"}, find, with) == Match::Ready);
     CHECK(find.find("x") != std::string::npos && with.compare(0, 7, "- [x] a") == 0);
-    // Without a list marker, and without a line ending at the end.
-    const std::string bare = "[x] test todo 1\n[ ] test todo 2";
-    const auto b = parseTodos(bare);
-    CHECK(b.size() == 2 && b[0].done && !b[1].done && b[1].text == "test todo 2" && toggled(b[1].line) == "[x] test todo 2");
-    CHECK(parseTodos("[a](b)\n[ ](c)\n[[x]] y\n[1]: http://a\n[^1] note\n").empty());
-    for (const std::string& file : {bare, std::string("- [ ] test todo 2\n[ ] test todo 2\n  [ ] test todo 2 more"), std::string("[ ] test todo 2")}) {
-        CHECK(prepare(file, {"[ ] test todo 2", "[x] test todo 2"}, find, with) == Match::Ready);
-        std::string changed = file;
-        changed.replace(changed.find(find), find.size(), with);
-        const auto before = parseTodos(file), now = parseTodos(changed);
-        CHECK(now.size() == before.size());
-        for (size_t i = 0; i < now.size(); i++) CHECK(now[i].line == (before[i].line == "[ ] test todo 2" ? "[x] test todo 2" : before[i].line));
-    }
+    CHECK(parseTodos("[ ] a\n[x] b\n[a](b)\n[[x]] y\n").empty());  // not tasks in Obsidian either
     CHECK(prepare("- [x] a", {"- [ ] a", "- [x] a"}, find, with) == Match::AlreadyDone);
     CHECK(prepare("- [ ] a\n- [ ] a", {"- [ ] a", "- [x] a"}, find, with) == Match::Twice);
     CHECK(prepare("", {"- [ ] a", "- [x] a"}, find, with) == Match::Gone);
@@ -176,6 +167,17 @@ struct Server : Api {
             gets++;
             const auto it = notes.find(param(path, "path"));
             return it == notes.end() ? answer(reply, 430, nullptr) : answer(reply, 1, describe(it->first, it->second, true));
+        }
+        if (path == "/api/note" || path == "/api/note/append") {
+            const Json j(cJSON_Parse(body.c_str()));
+            std::string p, c;
+            CHECK(text(j.get(), "path", p) && text(j.get(), "content", c));
+            const bool append = path != "/api/note";
+            if (append && !notes.count(p)) return answer(reply, 430, nullptr);
+            if (!append && notes.count(p)) return answer(reply, 440, nullptr);
+            CHECK(append || cJSON_IsTrue(get(j.get(), "createOnly")));  // an existing note is never replaced
+            put(p, (append ? notes[p].content : "") + c);
+            return answer(reply, 1, describe(p, notes[p], true));
         }
         CHECK(path == "/api/note/replace");
         replaces++;
@@ -370,14 +372,14 @@ void testLayout() {
 }  // namespace
 
 // Presses random buttons for a long time, with the content changing underneath, and draws every screen.
-static void testRandomButtons() {
-    std::mt19937 rng(1);
+static void testRandomButtons(int seed) {
+    std::mt19937 rng(seed);
     App a;
     Model m;
     std::vector<uint8_t> frame(kFrameBytes);
-    int seen[16] = {}, opened = 0, ticked = 0;
+    int seen[24] = {}, opened = 0, ticked = 0, kept = 0, deleted = 0;
     TodoFile todo;
-    for (int i = 0; i < 40000; i++) {
+    for (int i = 0; i < 20000; i++) {
         if (rng() % 40 == 0) {
             auto l = std::make_shared<Library>();
             for (int n = rng() % 60; n > 0; n--)
@@ -396,10 +398,44 @@ static void testRandomButtons() {
             m.muse.phase = static_cast<MusePhase>(rng() % 9);
             m.soak.running = rng() % 10 == 0;
             m.now = 1700000000 + rng();
+            m.gemini = rng() % 3, m.beeps = rng() % 2;
+            auto rs = std::make_shared<voice::Recordings>();
+            for (int n = rng() % 12; n > 0; n--) {
+                voice::Recording r;
+                r.id = n * 1000 + rng() % 3;
+                r.when = rng() % 4 ? 1700000000 + rng() : 0;
+                r.seconds = rng() % 300;
+                r.kind = static_cast<voice::Kind>(rng() % 2);
+                r.stage = static_cast<voice::Stage>(rng() % 3);
+                r.failed = r.stage != voice::Stage::Saved && rng() % 3 == 0;
+                if (r.failed) r.error = "Something went wrong.";
+                if (r.stage != voice::Stage::Waiting) {
+                    if (r.kind == voice::Kind::Note) r.title = "Title", r.text = std::string(rng() % 900, 'a') + "\n\nb c";
+                    else r.items.assign(1 + rng() % 30, "Call Sam");
+                }
+                if (m.library && !m.library->notes.empty()) r.path = m.library->notes[0].path;
+                rs->list.push_back(r);
+            }
+            m.recordings = rng() % 10 ? rs : nullptr;
+            m.transcribing = rng() % 3 ? 0 : 1000;
+            m.playing = rng() % 5 ? 0 : 1000;
         }
+        m.up += rng() % 4000;
+        if (m.rec.busy() && rng() % 3 == 0) m.rec.phase = rng() % 4 ? RecorderState::Done : RecorderState::Failed, m.rec.id = 1000;
+        const Screen was = a.screen();
+        if (a.tick(m) == Action::KeepRecording) CHECK(was == Screen::Recorded && a.kind() == voice::Kind::Note && a.recordingId() == 1000);
         m.todos = rng() % 200 ? std::make_shared<std::vector<Todo>>(parseTodos(todo.shown())) : nullptr;
         const ButtonEvent e = {static_cast<Button>(rng() % 5), rng() % 4 ? Press::Tap : Press::Hold};
         const Action act = a.onButton(e, m);
+        if (act == Action::StartRecording) {
+            CHECK(!m.rec.busy());
+            m.rec.phase = RecorderState::Starting;
+        }
+        if (act == Action::KeepRecording) kept++;
+        if (act == Action::DeleteRecording || act == Action::SetKind || act == Action::RetryRecording || act == Action::Play) {
+            CHECK(a.recordingId());
+            deleted += act == Action::DeleteRecording;
+        }
         if (act == Action::OpenNote) {
             opened++;
             CHECK(m.library && m.library->find(a.noteId()));
@@ -410,17 +446,14 @@ static void testRandomButtons() {
         }
         if (act == Action::TickTodo) {
             ticked++;
-            if (!todo.toggle(a.todoLine())) {  // only if that would make two lines the same
-                CHECK(todo.shown().find(toggled(a.todoLine()) + "\n") != std::string::npos);
-                a.say("Can't");
-            }
+            CHECK(todo.toggle(a.todoLine()));
         }
         if (act == Action::SaveTextSize) m.textSize = a.textSize();
         if (rng() % 50 == 0) {
             const Place p = a.place();
             App woke;
             woke.restore(p);
-            if (a.screen() != Screen::PowerMenu) CHECK(woke.screen() == a.screen());
+            if (a.screen() < Screen::Recording) CHECK(woke.screen() == a.screen());
             a = woke;
         }
         seen[static_cast<int>(a.screen())]++;
@@ -429,10 +462,11 @@ static void testRandomButtons() {
             a.render(c, m);
         }
     }
-    for (int s = 0; s <= static_cast<int>(Screen::PowerMenu); s++) CHECK(seen[s] > 20);
-    CHECK(opened > 100 && ticked > 100);
+    for (int s = 0; s <= static_cast<int>(Screen::PowerMenu); s++) CHECK(seen[s] > 10);
+    CHECK(opened > 50 && ticked > 50 && kept > 10 && deleted > 10);
     // From anywhere, holding the middle button leads home.
-    m.portal = Portal::Off, m.soak.running = false, m.muse.phase = MusePhase::Ready;
+    m.rec.phase = RecorderState::Off, m.portal = Portal::Off, m.soak.running = false, m.muse.phase = MusePhase::Ready;
+    a.tick(m);
     for (int i = 0; i < 6; i++) a.onButton({Button::Middle, Press::Hold}, m);
     CHECK(a.screen() == Screen::Home);
 }
@@ -445,4 +479,249 @@ void testNotes() {
     testLayout();
 }
 void testSyncRandom() { testSyncRandomly(); }
-void testButtonsRandom() { testRandomButtons(); }
+void testButtonsRandom(int seed) { testRandomButtons(seed); }
+
+// ---- Voice notes ----
+namespace {
+std::string decode64(const std::string& s) {
+    std::string out;
+    uint32_t v = 0;
+    int bits = 0;
+    for (char c : s) {
+        if (c == '=') break;
+        const char* k = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        v = v << 6 | static_cast<uint32_t>(strchr(k, c) - k);
+        if ((bits += 6) >= 8) out += static_cast<char>(v >> (bits -= 8));
+    }
+    return out;
+}
+
+std::string geminiSays(const std::string& json) {
+    const Json j(cJSON_CreateString(json.c_str()));
+    return R"({"status":"completed","steps":[{"type":"thought","content":[{"type":"text","text":"hm"}]},{"type":"model_output","content":[{"type":"text","text":)" + print(j.get()) + "}]}]}";
+}
+
+struct Gemini : voice::Cloud {
+    std::map<int64_t, std::string> says;  // what is spoken in each recording: "note:…", "todo:a|b" or ""
+    int calls = 0, http = 200;
+    bool loseReply = false;
+    std::string error;
+    std::function<void()> during;
+    int transcribe(int64_t id, const std::string& before, const std::string& after, std::string& reply) override {
+        calls++;
+        if (during) during();
+        const std::string audio = voice::wavHeader(5) + "\x01\x02\xff\x04\x05";
+        std::string data;
+        voice::Base64 b;
+        for (size_t i = 0; i < audio.size(); i += 7) b.add(reinterpret_cast<const uint8_t*>(audio.data()) + i, std::min<size_t>(7, audio.size() - i), data);
+        b.finish(data);
+        CHECK(data.size() == voice::Base64::length(audio.size()));
+        const Json j(cJSON_Parse((before + data + after).c_str()));
+        const cJSON* in = cJSON_GetArrayItem(get(j.get(), "input"), 1);
+        std::string sent, mime, model;
+        CHECK(text(in, "data", sent) && decode64(sent) == audio && text(in, "mime_type", mime) && mime == "audio/wav");
+        CHECK(text(j.get(), "model", model) && model == "some-model" && cJSON_IsFalse(get(j.get(), "store")));
+        if (loseReply) return 0;
+        if (http != 200) return reply = error, http;
+        const std::string s = says[id];
+        const bool todo = get(get(get(get(j.get(), "response_format"), "schema"), "properties"), "items");
+        const Json out(cJSON_CreateObject());
+        cJSON_AddBoolToObject(out.get(), "speech", !s.empty());
+        if (todo) {
+            cJSON* a = cJSON_AddArrayToObject(out.get(), "items");
+            for (size_t from = 0; from < s.size();) {
+                const size_t end = std::min(s.find('|', from), s.size());
+                cJSON_AddItemToArray(a, cJSON_CreateString(s.substr(from, end - from).c_str()));
+                from = end + 1;
+            }
+        } else {
+            cJSON_AddStringToObject(out.get(), "title", s.substr(0, s.find(':')).c_str());
+            cJSON_AddStringToObject(out.get(), "text", s.c_str());
+        }
+        reply = geminiSays(print(out.get()));
+        return 200;
+    }
+};
+
+struct Pocket : voice::Host {
+    voice::Recordings all;
+    std::string todo;
+    std::string disk;  // the list as saved
+    bool stop = false, cardFull = false;
+    int writes = 0, crashAt = -1;
+    bool cancelled() override { return stop; }
+    std::vector<voice::Recording> waiting() override {
+        std::vector<voice::Recording> out;
+        for (auto it = all.list.rbegin(); it != all.list.rend(); ++it)
+            if (it->stage != voice::Stage::Saved) out.push_back(*it);
+        return out;
+    }
+    void working(int64_t) override {}
+    bool update(const voice::Recording& r) override {
+        voice::Recording* mine = all.find(r.id);
+        if (!mine || (mine->kind != r.kind)) return false;
+        if (cardFull) return false;
+        if (writes++ == crashAt) throw 1;  // the power goes
+        *mine = r;
+        disk = all.pack();
+        return true;
+    }
+    bool todoContent(const std::string& c) override { return todo = c, true; }
+};
+
+voice::Recording recording(int64_t id, voice::Kind k) {
+    voice::Recording r;
+    r.id = r.when = id;
+    r.seconds = 9;
+    r.kind = k;
+    return r;
+}
+int lines(const std::string& s, const std::string& line) {
+    int n = 0;
+    for (size_t p = s.find(line); p != std::string::npos; p = s.find(line, p + 1)) n += (!p || s[p - 1] == '\n') && (p + line.size() == s.size() || strchr("\r\n", s[p + line.size()]));
+    return n;
+}
+}  // namespace
+
+void testVoice() {
+    using namespace voice;
+    CHECK(wavHeader(1000).size() == kWavHeader);
+    std::string b64;
+    for (size_t n = 0; n < 70; n++) {
+        std::string raw(n, 0), out;
+        for (auto& c : raw) c = static_cast<char>(n * 37 + (&c - raw.data()) * 101);
+        voice::Base64 b;
+        for (size_t i = 0; i < n; i += 1 + n % 5) b.add(reinterpret_cast<const uint8_t*>(raw.data()) + i, std::min(1 + n % 5, n - i), out);
+        b.finish(out);
+        CHECK(out.size() == voice::Base64::length(n) && decode64(out) == raw);
+    }
+    std::vector<int16_t> tone(5000);
+    CHECK(beep(tone.data(), tone.size(), 880, 80) == 1280 && !tone[0] && !tone[1279]);
+
+    // Gemini's answers.
+    const auto key = R"([{"error":{"code":400,"message":"nope","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}])";
+    CHECK(readReply(400, key, Kind::Note).result == Transcript::Key);
+    CHECK(readReply(401, R"({"error":{"code":"authentication"}})", Kind::Note).result == Transcript::Key);
+    CHECK(readReply(429, R"({"error":{"code":"quota_exceeded"}})", Kind::Note).result == Transcript::Key);
+    CHECK(readReply(400, R"({"error":{"code":"safety"}})", Kind::Note).result == Transcript::Refused);
+    CHECK(readReply(503, "<html>", Kind::Note).result == Transcript::Later && readReply(0, "", Kind::Note).result == Transcript::Later);
+    CHECK(readReply(200, "{\"status\":", Kind::Note).result == Transcript::Later);
+    CHECK(readReply(200, R"({"status":"incomplete","steps":[]})", Kind::Note).result == Transcript::Refused);
+    CHECK(readReply(200, geminiSays("not json"), Kind::Note).result == Transcript::Refused);
+    CHECK(readReply(200, geminiSays(R"({"speech":false,"text":"","title":""})"), Kind::Note).result == Transcript::NoSpeech);
+    CHECK(readReply(200, geminiSays(R"({"speech":true,"items":[" "]})"), Kind::Todo).result == Transcript::NoSpeech);
+    Transcript t = readReply(200, geminiSays(R"({"speech":true,"title":" Garden\nideas ","text":"\nOne.\n\nTwo.\n"})"), Kind::Note);
+    CHECK(t.result == Transcript::Ok && t.title == "Garden ideas" && t.text == "One.\n\nTwo.");
+    t = readReply(200, geminiSays(R"({"speech":true,"items":["- [ ] Buy  milk","Call\nSam","Buy milk"]})"), Kind::Todo);
+    CHECK(t.items == (std::vector<std::string>{"Buy milk", "Call Sam"}));
+
+    Recording r = recording(1798323240, Kind::Note);
+    CHECK(fileName("a/b: \"c\"? [[d]]#.", r) == "a b c d" && fileName("...", r) == "Voice note 2026-12-26 14.14");
+    CHECK(fileName(std::string(300, 'x'), r).size() == 80);
+    r.text = "Hello.";
+    CHECK(noteText(r) == "---\nrecorded: 2026-12-26T14:14:00\n---\nHello.\n" && notes::excerptOf(noteText(r)) == "Hello.");
+
+    // The list, and recordings found after a power cut.
+    Recordings l, back;
+    r.items = {"a", "b\"c"}, r.error = "é", r.failed = true, r.stage = Stage::Ready, r.before = 3, r.path = "Inbox/x.md";
+    l.list = {r};
+    CHECK(Recordings::unpack(l.pack(), back) && back.pack() == l.pack() && back.list[0].before == 3);
+    CHECK(!Recordings::unpack(l.pack().substr(0, 40), back) && !Recordings::unpack("", back));
+    CHECK(l.adopt({{1798323240, 100}, {1798323300, 44 + 64000}}, true) && l.list.size() == 2 && l.list[0].seconds == 2 && !l.list[0].failed);
+    CHECK(!l.adopt({{1798323240, 100}, {1798323300, 44 + 64000}}, true));
+    Recordings lost;
+    CHECK(lost.adopt({{5, 44}}, false) && lost.list[0].failed && !lost.list[0].when);
+    l.list[0].stage = Stage::Saved;
+    CHECK(l.expired(1798323300 + 29 * 86400).empty() && l.expired(1798323300 + 31 * 86400).size() == 1);
+
+    // From voice to note and todos.
+    voice::Config c{"some-model", {"My vault", "Todo.md", {}}, true, true};
+    Server s;
+    Gemini g;
+    Pocket p;
+    s.put("Todo.md", "- [ ] Old\r\n- [x] Buy milk");
+    s.put("Inbox/Garden.md", "mine, not to be touched");
+    p.all.list = {recording(1700000300, Kind::Todo), recording(1700000200, Kind::Note), recording(1700000100, Kind::Note)};
+    g.says = {{1700000100, "Garden: tomatoes"}, {1700000200, ""}, {1700000300, "Buy milk|Old|Call Sam"}};
+    CHECK(process(c, g, s, p) == 2);
+    CHECK(s.notes["Inbox/Garden.md"].content == "mine, not to be touched" && s.notes["Inbox/Garden 2.md"].content.find("Garden: tomatoes") != std::string::npos);
+    CHECK(s.notes["Todo.md"].content == "- [ ] Old\r\n- [x] Buy milk\r\n- [ ] Buy milk\r\n- [ ] Call Sam\r\n" && p.todo == s.notes["Todo.md"].content);
+    CHECK(p.all.find(1700000200)->failed && g.calls == 3 && process(c, g, s, p) == 0 && g.calls == 3);
+    // A wrong key: only one is tried, nothing is lost, and it goes on by itself later.
+    p.all.list = {recording(1700000500, Kind::Note), recording(1700000400, Kind::Note)};
+    g.says = {{1700000400, "A: a"}, {1700000500, "B: b"}};
+    g.http = 400, g.error = key;
+    CHECK(process(c, g, s, p) == 0 && g.calls == 4 && !p.all.list[1].failed && !p.all.list[1].error.empty() && p.all.list[1].tries == 0);
+    g.http = 200;
+    CHECK(process(c, g, s, p) == 2 && s.notes.count("Inbox/A.md") && s.notes.count("Inbox/B.md"));
+    // Without a notes server it still transcribes, once.
+    p.all.list = {recording(1700000600, Kind::Note)};
+    g.says[1700000600] = "C: c";
+    c.server = false;
+    process(c, g, s, p), process(c, g, s, p);
+    CHECK(g.calls == 7 && p.all.list[0].stage == Stage::Ready);
+}
+
+// Lost answers, power cuts, a full card and edits by others: every recording must end up on the server exactly once.
+void testVoiceRandom() {
+    using namespace voice;
+    for (int seed = 0; seed < 3000; seed++) {
+        std::mt19937 rng(seed);
+        const voice::Config c{"some-model", {"My vault", "Todo.md", {}}, true, true};
+        Server s;
+        Gemini g;
+        Pocket p;
+        s.put("Todo.md", rng() % 2 ? "# Todo\n- [ ] item 1\n" : "- [x] item 2");
+        if (rng() % 2) s.put("Inbox/Note 3.md", "somebody else's");
+        const int count = 1 + rng() % 5;
+        std::vector<int64_t> dropped;
+        for (int i = 1; i <= count; i++) {
+            const int64_t id = 1700000000 + i;
+            const bool todo = rng() % 2;
+            g.says[id] = todo ? "task " + std::to_string(i) + "|other " + std::to_string(i) : "Note 3: words " + std::to_string(i);  // all with the same title
+            p.all.list.insert(p.all.list.begin(), recording(id, todo ? Kind::Todo : Kind::Note));
+        }
+        p.disk = p.all.pack();
+        const auto busy = [&](bool allowed) {
+            s.before = !allowed ? std::function<void(int)>() : [&](int) {
+                if (rng() % 5 == 0) s.put("Todo.md", "- [ ] new " + std::to_string(rng()) + "\n" + s.notes["Todo.md"].content);
+                std::string& t = s.notes["Todo.md"].content;  // ticked right after it was added
+                if (const size_t at = t.find("- [ ] task"); at != std::string::npos && rng() % 5 == 0) t[at + 3] = 'x';
+                if (rng() % 9 == 0)  // a new voice note is extended in Obsidian
+                    for (auto& [path, n] : s.notes)
+                        if (n.content.find("words") != std::string::npos && n.content.find("more") == std::string::npos) n.content += "more";
+            };
+        };
+        busy(true);
+        for (int round = 0; round < 8; round++) {
+            s.failAt = rng() % 3 ? -1 : s.calls + rng() % 5;
+            s.loseReplyAt = rng() % 2 ? -1 : s.calls + rng() % 6;
+            g.loseReply = rng() % 4 == 0;
+            g.http = rng() % 6 ? 200 : 503;
+            p.cardFull = rng() % 8 == 0;
+            p.crashAt = rng() % 3 ? -1 : p.writes + rng() % 5;
+            try {
+                process(c, g, s, p);
+            } catch (int) {  // switched off and on again: what the card holds counts
+                CHECK(Recordings::unpack(p.disk, p.all));
+            }
+        }
+        busy(false);
+        s.failAt = s.loseReplyAt = p.crashAt = -1, g.loseReply = p.cardFull = false, g.http = 200;
+        for (auto& r : p.all.list) r.failed = false, r.tries = 0;  // "Try again"
+        for (int i = 0; i < 2; i++) process(c, g, s, p);
+        for (const auto& r : p.all.list) {
+            CHECK(r.stage == Stage::Saved);
+            const std::string n = std::to_string(r.id - 1700000000);
+            if (r.kind == Kind::Todo) {
+                const std::string& t = s.notes["Todo.md"].content;
+                CHECK(lines(t, "- [ ] task " + n) + lines(t, "- [x] task " + n) == 1 && lines(t, "- [ ] other " + n) == 1);
+            } else {
+                int copies = 0;
+                for (const auto& [path, x] : s.notes) copies += x.content.find("words " + n + "\n") != std::string::npos;
+                CHECK(copies == 1 && s.notes.at(r.path).content.find("words " + n + "\n") != std::string::npos);
+            }
+        }
+        if (s.notes.count("Inbox/Note 3.md") && s.notes["Inbox/Note 3.md"].id == 2) CHECK(s.notes["Inbox/Note 3.md"].content == "somebody else's" || s.notes["Inbox/Note 3.md"].content.find("recorded") != std::string::npos);
+    }
+}

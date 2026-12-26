@@ -4,7 +4,9 @@
 #include <map>
 #include "../host/check.h"
 #include "cJSON.h"
+#include "notes/server.h"
 #include "notes/sync.h"
+#include "voice/recordings.h"
 int checks = 0;
 using namespace notes;
 
@@ -52,6 +54,26 @@ struct Phone : Host {
     bool todoContent(const std::string& c) override { return todo.base = c, true; }
 };
 
+struct Said : voice::Cloud {
+    int transcribe(int64_t id, const std::string&, const std::string&, std::string& reply) override {
+        const Json text(cJSON_CreateString(id == 3 ? R"({"speech":true,"items":["Buy bread","Buy milk and eggs"]})" : R"({"speech":true,"title":"Note 7: é/?","text":"Hello \"there\".\n\nTwo."})"));
+        reply = R"({"status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":)" + print(text.get()) + "}]}]}";
+        return 200;
+    }
+};
+struct Pocket : voice::Host {
+    std::vector<voice::Recording> list;
+    std::string todo;
+    bool cancelled() override { return false; }
+    std::vector<voice::Recording> waiting() override { return list; }
+    void working(int64_t) override {}
+    bool update(const voice::Recording& r) override {
+        for (auto& x : list) if (x.id == r.id) x = r;
+        return true;
+    }
+    bool todoContent(const std::string& c) override { return todo = c, true; }
+};
+
 int main(int argc, char** argv) {
     CHECK(argc == 4);
     Http api;
@@ -74,12 +96,11 @@ int main(int argc, char** argv) {
     CHECK(r.error.empty() && r.fetched == 0 && r.removed == 0);
     const std::string original = phone.todo.base;
     CHECK(original.find("\r\n") != std::string::npos);
-    CHECK(phone.todo.toggle("- [ ] Buy milk") && phone.todo.toggle("\t- [ ] $1 \\d+ (a|b)") && phone.todo.toggle("[ ] Bare"));
-    r = go("three ticks");
+    CHECK(phone.todo.toggle("- [ ] Buy milk") && phone.todo.toggle("\t- [ ] $1 \\d+ (a|b)"));
+    r = go("two ticks");
     std::string want = original;
     want.replace(want.find("- [ ] Buy milk\r"), 5, "- [x]");
     want.replace(want.find("\t- [ ] $1"), 6, "\t- [x]");
-    want.replace(want.find("[ ] Bare"), 3, "[x]");
     std::string reply;
     CHECK(api.call("/api/note?vault=" + urlEscape(cfg.vault) + "&path=" + urlEscape(cfg.todoPath), "", reply) == 200);
     cJSON* j = cJSON_Parse(reply.c_str());
@@ -91,6 +112,25 @@ int main(int argc, char** argv) {
     phone.todo.edits = {{"- [ ] Not there", "- [x] Not there"}};
     r = go("tick on a missing line");
     CHECK(r.error.empty() && !r.notice.empty() && phone.todo.base == want);
+    // Voice notes: two with the same title, and one with todos of which one is on the list already.
+    Said said;
+    Pocket pocket;
+    for (int64_t id : {1, 2, 3}) {
+        voice::Recording v;
+        v.id = id, v.when = 1798323240 + id;
+        v.kind = id == 3 ? voice::Kind::Todo : voice::Kind::Note;
+        pocket.list.push_back(v);
+    }
+    const voice::Config vc{"m", cfg, true, true};
+    const int sent = voice::process(vc, said, api, pocket);
+    for (const auto& v : pocket.list) printf("recording %d: stage %d, %s %s\n", static_cast<int>(v.id), static_cast<int>(v.stage), v.path.c_str(), v.error.c_str());
+    CHECK(sent == 3 && pocket.list[0].path == "Inbox/Note 7 é.md" && pocket.list[1].path == "Inbox/Note 7 é 2.md");
+    CHECK(pocket.todo == want + "- [ ] Buy bread\r\n");
+    // As if the answers had been lost: nothing may be added twice.
+    for (auto& v : pocket.list) v.stage = voice::Stage::Ready;
+    CHECK(voice::process(vc, said, api, pocket) == 3 && pocket.todo == want + "- [ ] Buy bread\r\n");
+    r = go("after the voice notes");
+    CHECK(r.error.empty() && r.fetched == 3 && lib.notes.size() == 133 && phone.todo.base == pocket.todo);
     Config wrong = cfg;
     wrong.vault = "No such vault";
     r = sync(wrong, api, card, phone, lib);

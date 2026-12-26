@@ -13,7 +13,9 @@
 int checks = 0;
 void testNotes();
 void testSyncRandom();
-void testButtonsRandom();
+void testButtonsRandom(int seed);
+void testVoice();
+void testVoiceRandom();
 
 static std::vector<ButtonEvent> play(ButtonTracker& t, uint32_t& now, bool down, uint32_t ms) {
     std::vector<ButtonEvent> out;
@@ -271,6 +273,22 @@ static Model sample() {
         {"Projects/Old/Attic.md", "Boxes to sort", 9000}, {"Projects/Shed.md", "New roof felt", 9500}, {"Loose note.md", "", 9900}};
     for (const auto& n : all) l->notes.push_back({static_cast<int64_t>(l->notes.size() + 1), n.path, (m.now - n.hours * 3600LL - 540) * 1000, 1, 1, n.excerpt});
     m.library = l;
+    m.gemini = true;
+    auto rs = std::make_shared<voice::Recordings>();
+    const auto add = [&](int minutes, int seconds, voice::Kind k, voice::Stage st) -> voice::Recording& {
+        voice::Recording r;
+        r.id = r.when = m.now - minutes * 60, r.seconds = seconds, r.kind = k, r.stage = st;
+        rs->list.push_back(r);
+        return rs->list.back();
+    };
+    add(2, 24, voice::Kind::Note, voice::Stage::Waiting);
+    auto& garden = add(174, 68, voice::Kind::Note, voice::Stage::Saved);
+    garden.title = "Garden ideas", garden.path = "Inbox/Voice note: garden ideas for spring.md";
+    garden.text = "Put the tomatoes along the south fence this year, since they get the most sun there. Move the herbs closer to the kitchen door.\n\nAsk Priya which compost worked for the raised beds.";
+    add(1500, 7, voice::Kind::Todo, voice::Stage::Saved).items = {"Buy milk", "Call Sam"};
+    auto& bad = add(3000, 52, voice::Kind::Note, voice::Stage::Waiting);
+    bad.failed = true, bad.error = "No speech was heard in this recording.";
+    m.recordings = rs;
     return m;
 }
 
@@ -282,7 +300,7 @@ static void testApp() {
     App a;
     CHECK(a.onButton(tap(Button::Up), m) == Action::None && a.selected() == 0);
     for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
-    CHECK(a.selected() == 3 && a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Setup);
+    CHECK(a.selected() == 4 && a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Setup);
     CHECK(a.onButton(tap(Button::Middle), m) == Action::SyncNow);
     for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
     a.onButton(tap(Button::Middle), m);
@@ -308,6 +326,35 @@ static void testApp() {
     t.onButton(tap(Button::Middle), m);
     t.onButton(tap(Button::Down), m);
     CHECK(t.onButton(hold(Button::Middle), m) == Action::SaveTextSize && t.textSize() == 2);
+
+    // Hold BOOT, talk, let go, choose.
+    App v;
+    v.show(Screen::Todos);
+    v.onButton(tap(Button::Down), m);
+    CHECK(v.onButton(hold(Button::Boot), m) == Action::StartRecording && v.screen() == Screen::Recording);
+    m.rec.phase = RecorderState::Running;
+    CHECK(v.tick(m) == Action::None && !v.idleLimitMs(m) && v.onButton(tap(Button::Power), m) == Action::None && v.screen() == Screen::Recording);
+    m.rec.phase = RecorderState::Done, m.rec.id = 77;
+    CHECK(v.tick(m) == Action::None && v.screen() == Screen::Recorded && v.place().screen == static_cast<uint8_t>(Screen::Todos));
+    App w = v;
+    w.onButton(tap(Button::Down), m);
+    CHECK(w.onButton(tap(Button::Middle), m) == Action::KeepRecording && w.kind() == voice::Kind::Todo && w.recordingId() == 77 && w.screen() == Screen::Todos && w.selected() == 1);
+    m.up += 29999;
+    CHECK(v.tick(m) == Action::None);
+    m.up += 1;
+    CHECK(v.tick(m) == Action::KeepRecording && v.kind() == voice::Kind::Note && v.screen() == Screen::Todos);
+    v.onButton(hold(Button::Boot), m);
+    m.rec.phase = RecorderState::Failed;
+    CHECK(v.tick(m) == Action::None && v.screen() == Screen::Recording && v.onButton(tap(Button::Middle), m) == Action::None && v.screen() == Screen::Todos);
+    v.show(Screen::Muse);
+    CHECK(v.onButton(hold(Button::Boot), m) == Action::None && v.screen() == Screen::Muse);
+    m = sample();
+    // Deleting audio that isn't transcribed takes two presses.
+    v.show(Screen::Recordings);
+    v.onButton(tap(Button::Middle), m);
+    for (int i = 0; i < 9; i++) v.onButton(tap(Button::Down), m);
+    CHECK(v.onButton(tap(Button::Middle), m) == Action::None && v.onButton(tap(Button::Middle), m) == Action::DeleteRecording && v.screen() == Screen::Recordings);
+    m = sample();
 
     // A todo keeps its place on the screen after ticking, until the list is left.
     App d;
@@ -430,6 +477,28 @@ static void pictures(const std::string& dir) {
     a.show(Screen::Home);
     save(dir, "30-home-not-set-up", a, m);
     m = sample();
+    a = App();
+    a.onButton(hold(Button::Boot), m);
+    m.rec.phase = RecorderState::Running, m.rec.seconds = 24;
+    save(dir, "31-recording", a, m);
+    m.rec.phase = RecorderState::Done;
+    a.tick(m);
+    save(dir, "32-recorded", a, m);
+    a.show(Screen::Recordings);
+    m.transcribing = m.recordings->list[0].id;
+    save(dir, "33-recordings", a, m);
+    m.transcribing = 0, m.wifi = Wifi::Failed;
+    save(dir, "34-recordings-offline", a, m);
+    for (int i = 0; i < 4; i++) {
+        a.show(Screen::Recordings);
+        for (int k = 0; k < i; k++) a.onButton(tap(Button::Down), m);
+        a.onButton(tap(Button::Middle), m);
+        save(dir, (std::to_string(35 + i) + "-one-recording").c_str(), a, m);
+        a.onButton(hold(Button::Middle), m);
+        a.onButton(hold(Button::Middle), m);
+    }
+    m.wifi = Wifi::Connected;
+    m = sample();
     a.show(Screen::Soak);
     save(dir, "2-test-start", a, m);
     soakStart(m.soak, 0);
@@ -488,11 +557,14 @@ static void pictures(const std::string& dir) {
 int main(int argc, char** argv) {
     setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
     tzset();
-    // The slow groups can run beside each other: tests FOLDER basic | sync | buttons. All of them without a name.
+    // The slow groups can run beside each other: tests FOLDER basic | sync | buttons | buttons2 | voice. All of them without a name.
     const std::string group = argc > 2 ? argv[2] : "";
     if (group.empty() || group == "sync") testSyncRandom();
-    if (group.empty() || group == "buttons") testButtonsRandom();
+    if (group.empty() || group == "buttons") testButtonsRandom(1);
+    if (group.empty() || group == "buttons2") testButtonsRandom(2);
+    if (group.empty() || group == "voice") testVoiceRandom();
     if (group.empty() || group == "basic") {
+        testVoice();
         testButtons();
         testText();
         testForm();

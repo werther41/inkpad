@@ -33,7 +33,7 @@ QueueHandle_t s_queue;
 // Survive deep sleep, not power off.
 RTC_DATA_ATTR uint32_t s_resumeMagic;
 RTC_DATA_ATTR uint8_t s_resume[sizeof(Place)];
-constexpr uint32_t kResumeMagic = 0x52534D32;
+constexpr uint32_t kResumeMagic = 0x52534D33;
 
 App s_app;
 Model s_model;
@@ -122,6 +122,14 @@ void readOthers() {
     s_model.portal = v.portal;
     if (v.portal == Portal::Open) s_model.portalPassword = portal::password();
     s_model.sdTotalMb = v.sdTotalMb, s_model.sdFreeMb = v.sdFreeMb;
+    s_model.up = nowMs();
+    s_model.gemini = v.gemini;
+    const voicebox::View r = voicebox::view();
+    s_model.recordings = r.recordings;
+    s_model.rec = r.rec;
+    s_model.playing = r.playing;
+    s_model.transcribing = r.transcribing;
+    if (r.recordings) s_model.sync.waiting += r.recordings->waiting();
     s_model.nav = navtest::snapshot();
     s_model.soak = soak::snapshot();
     s_model.muse = musetest::snapshot();
@@ -161,6 +169,7 @@ bool draw(bool force, bool full = false) {
     const Place place = s_app.place();
     memcpy(s_resume, &place, sizeof place);
     s_resumeMagic = kResumeMagic;
+    voicebox::stop();
     musetest::stop(true);
     portal::close();
     net::stop();
@@ -173,6 +182,7 @@ bool draw(bool force, bool full = false) {
 [[noreturn]] void powerOff(Screen last) {
     esp_task_wdt_delete(nullptr);  // waiting for the test to stop can take a while
     soak::stop(true);
+    voicebox::stop();
     musetest::stop(false);
     portal::close();
     net::stop();
@@ -203,6 +213,30 @@ void act(Action a) {
             s_model.textSize = s_app.textSize();
             work::saveTextSize(s_model.textSize);
             break;
+        case Action::SwitchBeeps:
+            s_model.beeps = !s_model.beeps;
+            voicebox::setBeeps(s_model.beeps);
+            work::saveBeeps(s_model.beeps);
+            break;
+        case Action::StartRecording: voicebox::startRecording(); break;
+        case Action::KeepRecording:
+            voicebox::keep(s_app.recordingId(), s_app.kind());
+            work::recordingsChanged(true);
+            break;
+        case Action::SetKind:
+            voicebox::setKind(s_app.recordingId(), s_app.kind());
+            work::recordingsChanged(false);
+            break;
+        case Action::RetryRecording:
+            voicebox::retry(s_app.recordingId());
+            work::recordingsChanged(true);
+            break;
+        case Action::DeleteRecording:
+            voicebox::remove(s_app.recordingId());
+            work::recordingRemoved(s_app.recordingId());
+            break;
+        case Action::Play: voicebox::play(s_app.recordingId()); break;
+        case Action::StopPlaying: voicebox::stopPlaying(); break;
         case Action::StartNavTest: navtest::start(); break;
         case Action::StopNavTest: navtest::stop(); break;
         case Action::StartSoak:
@@ -227,6 +261,7 @@ void uiTask(void*) {
     while (true) {
         esp_task_wdt_reset();
         readOthers();
+        act(s_app.tick(s_model));
         if (nowMs() - lastPower > kPowerReadMs) {
             lastPower = nowMs();
             readPower();
@@ -344,9 +379,11 @@ extern "C" void app_main() {
     s_model.wifiName = settings::wifiName();
     s_model.portalName = portal::kName;
     s_model.textSize = settings::textSize();
+    s_model.beeps = settings::beeps();
     readPower();
 
     net::init();
+    voicebox::init(s_model.beeps);
     work::init();
     musetest::refresh();
     soak::init(boot);

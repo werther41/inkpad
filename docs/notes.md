@@ -19,7 +19,7 @@ again, so a saved token can't be sent to another server. Redirects are not follo
 - A note is removed from the card only when the whole list arrived and the note isn't in it.
 - Notes over 512 KB are listed but not downloaded. At most 5,000 notes.
 
-The todo file can use `- [ ] text`, `1. [ ] text` or just `[ ] text`. Obsidian itself only draws a checkbox for the first two.
+Todos are Obsidian tasks: `- [ ] text` (also `*`, `+` or `1.`). `[ ] text` without a list marker is not one.
 
 ## On the card, in `inkpad/notes`
 `index.txt` (the list), `<id>.md` (notes), `todo.txt` (last known todo file), `edits.txt` (ticks not sent yet).
@@ -30,7 +30,7 @@ The main task handles buttons and the screen only. "work" reads the card, lays o
 "sync" talks to the server. The main task never waits for either, except to finish a file before sleep or power off.
 
 ## Tests
-- `ctest --test-dir build-host -j3`: includes 150 random sync histories (edits on both sides, lost connections and
-  replies, a failing card, stops) and 40,000 random button presses.
+- `ctest --test-dir build-host -j5`: includes 150 random sync histories (edits on both sides, lost connections and
+  replies, a failing card, stops) and 2 x 20,000 random button presses.
 - `test/server/run.py SERVER CONFIG build-host/live`: the same sync code against a real server, started on this computer only.
 - On inkpad: Setup > Tests and checks > Screen test. 5,000 presses, about an hour. It never ticks, sleeps or changes settings.

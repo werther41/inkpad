@@ -141,6 +141,23 @@ void settings::saveTextSize(int size) {
     if (n.ok_) check(nvs_set_i32(n.h_, "text_size", size)) && check(nvs_commit(n.h_));
 }
 
+std::string settings::geminiKey() { return Nvs().str("gemini_key"); }
+std::string settings::geminiModel() {
+    const std::string s = Nvs().str("gemini_model");
+    return s.empty() ? "gemini-3.5-flash-lite" : s;
+}
+
+bool settings::saveGemini(const std::string& key, const std::string& model) {
+    Nvs n;
+    return n.ok_ && check(nvs_set_str(n.h_, "gemini_key", key.c_str())) && check(nvs_set_str(n.h_, "gemini_model", model.c_str())) && check(nvs_commit(n.h_));
+}
+
+bool settings::beeps() { return Nvs().num("beeps", 1); }
+void settings::saveBeeps(bool on) {
+    Nvs n;
+    if (n.ok_) check(nvs_set_i32(n.h_, "beeps", on)) && check(nvs_commit(n.h_));
+}
+
 int settings::crashCount() { return Nvs().num("crashes", 0); }
 
 void settings::addCrash() {
