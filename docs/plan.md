@@ -41,7 +41,8 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
 
 1. **Basic app and stability test** (0.1.0. Test 2026-12-26: 473 rounds, 7 h 38 min, 45 planned sleeps, no errors, crashes or power losses.
    The Mac lost the USB connection at one planned sleep, 02:19:58, until the cable was replugged; inkpad kept running. Cause unknown.)
-2. Muse connection test: does it fit in memory? (0.2.0, installed 2026-12-26; pairing and test message not tried yet. See muse.md.)
+2. Muse connection test: does it fit in memory? (0.2.0, installed 2026-12-26; paired and message answered in 8 s and 4 s with the real app and service.
+   Free internal memory fell from 197 KB to 10 KB meanwhile: find and fix the cause before step 6. See muse.md.)
 3. Notes and todos
 4. Voice notes
 5. Books
