@@ -21,5 +21,6 @@ Lost answers are safe to repeat: the path and the state of the todo file are sav
 Problems that need the person (no speech, refused) wait for "Try again"; others are retried every 5 minutes while awake.
 A wrong key arrives as HTTP 400 in a list, unlike in Google's documentation; both forms are recognized.
 
-## Not yet proved on the device
-Microphone, speaker, sound levels (each recording logs its loudest level), a real Gemini transcription, and free memory meanwhile.
+## Proved on the device (2026-12-26)
+A 10 second note: no samples lost, loudest 49%, clear playback, transcribed by Gemini and saved to Inbox.
+Not yet: spoken todos, a 5 minute recording, and going without Wi-Fi.

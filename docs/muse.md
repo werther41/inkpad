@@ -34,6 +34,13 @@ SDK's own Python code. Small imitations of ESP-IDF are in `test/link/shims`.
     $PY test/link/run.py build-host/link/link <muse-gadget-sdk>
     $PY test/link/pair.py <muse-gadget-sdk> build-host/link/pair_address build-host/link/pair_thread
 
+## Open: code 502 after a pause (seen twice on 2026-12-26)
+
+After 24 minutes or more without use, the account lookup still works (HTTP 200), so the sign-in is not lost, but the connection to the
+Muse computer is refused with 502. Pairing again helped once, 40 s later. Likely, not proven: that computer sleeps when idle and needs
+time to start. For step 6: on 502, 503 or 504 keep trying for about a minute before giving up (nothing has been sent at that point), show
+"Waking Muse", and don't suggest pairing again. Then test whether it answers without pairing.
+
 ## Only the device can show
 
 - Whether the phone app accepts a gadget that offers neither Wi-Fi setup nor Bluetooth commands.

@@ -1,7 +1,8 @@
 # Notes and todos (step 3)
 
 ## Setting up
-1. On the Fast Note Sync web page, make a token: protocol REST, functions "read notes" and "write notes", only your vault.
+1. On the Fast Note Sync web page, make a token: Protocol REST, Note Read/Write, only your vault, and Client restriction `inkpad`
+   (the page suggests `ObsidianPlugin`, which refuses inkpad).
 2. On inkpad: Setup > Open setup page. Enter the address, vault name, token, and the todo file's path in the vault.
    Folders are optional; empty means all of them.
 
