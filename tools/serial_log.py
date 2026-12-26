@@ -11,7 +11,7 @@ with open(path, "a", encoding="utf8") as out:
         try:
             if s is None:
                 s = serial.Serial(); s.port, s.baudrate, s.timeout = port, 115200, 1
-                s.dtr = s.rts = False  # do not reset the board
+                s.dtr = s.rts = True  # both on: RTS alone, even for a moment, resets the board
                 s.open()
                 if lost: say("--- connected")
                 lost = False

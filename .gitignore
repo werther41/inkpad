@@ -5,3 +5,4 @@ sdkconfig.old
 managed_components/
 __pycache__/
 .DS_Store
+logs/
