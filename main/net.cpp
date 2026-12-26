@@ -19,7 +19,7 @@ constexpr const char* TAG = "net";
 constexpr int kTries = 5;
 std::recursive_mutex s_mutex;  // start and stop come from two tasks
 std::atomic<Wifi> s_state{Wifi::Off};
-std::atomic<bool> s_wanted{false};
+std::atomic<bool> s_wanted{false}, s_allowed{true};
 std::atomic<uint32_t> s_address{0};
 int s_tries;        // event task only, apart from start()
 bool s_running;     // under s_mutex
@@ -71,6 +71,7 @@ void net::init() {
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));  // the only stored copy is in settings
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, onEvent, nullptr));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, onEvent, nullptr));
+    s_allowed = settings::wifiOn();
     if (settings::wifiName().empty()) s_state = Wifi::NotSetUp;
 }
 
@@ -78,7 +79,7 @@ void net::start() {
     std::lock_guard lock(s_mutex);
     const std::string name = settings::wifiName(), pass = settings::wifiPassword();
     stop();
-    if (name.empty()) return;
+    if (name.empty() || !s_allowed) return;
     wifi_config_t cfg = {};
     memcpy(cfg.sta.ssid, name.data(), std::min(name.size(), sizeof cfg.sta.ssid));
     memcpy(cfg.sta.password, pass.data(), std::min(pass.size(), sizeof cfg.sta.password));
@@ -108,6 +109,9 @@ void net::stop() {
     s_address = 0;
     setState(settings::wifiName().empty() ? Wifi::NotSetUp : Wifi::Off);
 }
+
+void net::allow(bool on) { s_allowed = on; }
+bool net::allowed() { return s_allowed; }
 
 Wifi net::state() { return s_state; }
 

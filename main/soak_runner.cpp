@@ -45,7 +45,7 @@ void round(LeakWatch& leak) {
     const esp_err_t card = s_stop ? ESP_OK : sd::selfTest(esp_random());
 
     bool wifi = true;
-    if (!s_stop && net::state() != Wifi::NotSetUp) {
+    if (!s_stop && net::state() != Wifi::NotSetUp && net::allowed()) {
         net::start();
         wifi = (net::wait(30000, &s_stop) && net::resolves("pool.ntp.org")) || s_stop;
         net::stop();

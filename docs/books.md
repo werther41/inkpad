@@ -26,5 +26,6 @@ belongs to the file's name, so a newer edition under the same name keeps it. It 
 `build-host/tests build-host books`. With `INKPAD_BOOKS=<folder>` it also turns every page of the books there, to the end and
 back, and compares the text. Done with Walden, Pride and Prejudice, Alice and Moby Dick from Project Gutenberg (2026-12-26).
 
-## Not yet proved on the device
-Speed (each opening logs `book: N ms`), memory with long books, and names with accents on the card.
+## On the device (2026-12-26)
+Books open in about 0.1 seconds (`book: N ms` in the log) and the next section is ready before it is needed; 7.5 MB of external
+memory stays free. Not yet proved: Moby Dick, the longest, and names with accents on the card.

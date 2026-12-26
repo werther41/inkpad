@@ -14,7 +14,7 @@ struct HomeRow {
 };
 constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Recordings", Screen::Recordings}, {"Books", Screen::Books}, {"Muse", Screen::Muse}, {"Setup", Screen::Setup}};
 constexpr HomeRow kTools[] = {{"Stability test", Screen::Soak}, {"Screen test", Screen::NavTest}, {"Device check", Screen::Check}};
-constexpr int kHomeRows = 6, kToolRows = 3, kSetupRows = 5, kRecent = 4, kBookRows = 4;
+constexpr int kHomeRows = 6, kToolRows = 3, kSetupRows = 6, kRecent = 4, kBookRows = 4;
 constexpr int64_t kChooseMs = 30 * 1000;
 enum Row { OpenNoteRow, PlayRow, KindRow, TryRow, DeleteRow };
 
@@ -425,15 +425,14 @@ void drawSetup(Canvas& c, const Model& m, int sel) {
     const SyncInfo& s = m.sync;
     const std::string right[] = {
         s.state == Sync::Running ? (s.total ? num(s.done) + " of " + num(s.total) : "Syncing") : s.state == Sync::NotSetUp ? "Not set up" : s.last,
-        "", kSizeNames[std::clamp(m.textSize, 0, 3)], m.beeps ? "On" : "Off", ""};
-    const char* names[] = {"Sync now", m.wifi == Wifi::NotSetUp ? "Set up Wi-Fi" : "Open setup page", "Text size", "Recording beeps", "Tests and checks"};
+        m.wifi == Wifi::Connected ? ellipsize(m.wifiName, fonts::r24, 180) : wifiText(m.wifi), "", kSizeNames[std::clamp(m.textSize, 0, 3)], m.beeps ? "On" : "Off", ""};
+    const char* names[] = {"Sync now", m.wifiOn ? "Turn Wi-Fi off" : "Turn Wi-Fi on", m.wifi == Wifi::NotSetUp ? "Set up Wi-Fi" : "Open setup page", "Text size", "Recording beeps", "Tests and checks"};
     int y = 150;
     for (int i = 0; i < kSetupRows; i++, y += 66) menuRow(c, y, names[i], right[i], i == sel);
     c.fill(M, y - 20, kWidth - 2 * M, 2);
     y += 18;
-    fact(c, y, "Wi-Fi", m.wifi == Wifi::Connected ? m.wifiName : wifiText(m.wifi));
-    y += 48;
     if (m.portal == Portal::Failed) y = paragraph(c, y, "The setup page couldn't start. Turn inkpad off and on, then try again.", fonts::b26);
+    else if (!m.wifiOn) y = paragraph(c, y, "Wi-Fi is off, and stays off until you turn it on here. Ticked todos and recordings wait on the SD card.");
     else if (m.wifi == Wifi::Failed) y = paragraph(c, y, "Couldn't connect. Check the password, and that the network is 2.4 GHz.", fonts::b26);
     else if (m.wifi == Wifi::NotSetUp) y = paragraph(c, y, "Choose your Wi-Fi from your phone or Mac.");
     else if (s.state == Sync::NotSetUp) y = paragraph(c, y, "Add your notes server on the setup page.");
@@ -798,6 +797,8 @@ void App::drawContents(Canvas& c, const Model& m) const {
     hints(c, {"Up/Down: move", "Press: open", "Hold: back"});
 }
 
+int shownSeconds(int s) { return s < 10 ? s : s / 5 * 5; }
+
 static std::string clockText(int s) {
     char b[16];
     snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60);
@@ -821,6 +822,7 @@ static std::string recordingStatus(const Model& m, const voice::Recording& r) {
     if (r.failed) return "Needs your attention";
     if (r.stage == Stage::Waiting && !m.gemini) return "Needs a Gemini key";
     if (m.sync.state == Sync::NotSetUp && r.stage == Stage::Ready) return "Needs your notes server";
+    if (!m.wifiOn) return "Wi-Fi is off";
     if (m.wifi != Wifi::Connected) return "Waiting for Wi-Fi";
     if (!r.error.empty()) return "Will try again";
     return r.stage == Stage::Ready ? "Waiting to be sent" : "Waiting";
@@ -839,8 +841,7 @@ void App::drawRecording(Canvas& c, const Model& m) const {
         for (int dx = -17; dx <= 17; dx++)
             if (dx * dx + dy * dy <= 17 * 17) c.set(kWidth / 2 + dx, 250 + dy, false);
     c.text(kWidth / 2, 322, r.phase == RecorderState::Saving ? "Saving" : "Recording", fonts::b42, Align::Center, false);
-    // The screen takes over half a second to change, so it counts in steps of 10 seconds.
-    c.text(kWidth / 2, 402, clockText(r.seconds / 10 * 10), fonts::r44, Align::Center, false);
+    c.text(kWidth / 2, 402, clockText(shownSeconds(r.seconds)), fonts::r44, Align::Center, false);
     c.text(kWidth / 2, 540, "Release BOOT to stop", fonts::b30, Align::Center);
     c.text(kWidth / 2, 590, "5 minute limit", fonts::r26, Align::Center);
 }
@@ -872,7 +873,7 @@ void App::drawRecordings(Canvas& c, const Model& m) const {
     c.fill(M, 116, kWidth - 2 * M, 1);
     int top = 126;
     const int waiting = m.recordings->waiting();
-    const char* why = !waiting ? "" : !m.gemini ? "Add a Gemini key on the setup page" : m.wifi != Wifi::Connected ? "No Wi-Fi" : "";
+    const char* why = !waiting ? "" : !m.gemini ? "Add a Gemini key on the setup page" : !m.wifiOn ? "Wi-Fi is off" : m.wifi != Wifi::Connected ? "No Wi-Fi" : "";
     if (*why) {
         c.frame(M, 130, kWidth - 2 * M, 76, 2);
         c.text(M + 16, 154, why, fonts::b24);
@@ -1200,11 +1201,12 @@ Action App::select(const Model& m) {
         case Screen::Setup:
             if (m.portal == Portal::Open || m.portal == Portal::Opening) return Action::None;
             setupSel_ = sel_;
-            if (sel_ == 0) return m.sync.state == Sync::NotSetUp ? Action::None : Action::SyncNow;
-            if (sel_ == 1) return Action::StartPortal;
-            if (sel_ == 2) size_ = std::clamp(m.textSize, 0, kTextSizes - 1), sizeFrom_ = Screen::Setup;
-            if (sel_ == 3) return Action::SwitchBeeps;
-            show(sel_ == 2 ? Screen::TextSizes : Screen::Tools);
+            if (sel_ == 0) return m.sync.state == Sync::NotSetUp || !m.wifiOn ? Action::None : Action::SyncNow;
+            if (sel_ == 1) return m.wifi == Wifi::NotSetUp ? Action::None : Action::SwitchWifi;
+            if (sel_ == 2) return Action::StartPortal;
+            if (sel_ == 3) size_ = std::clamp(m.textSize, 0, kTextSizes - 1), sizeFrom_ = Screen::Setup;
+            if (sel_ == 4) return Action::SwitchBeeps;
+            show(sel_ == 3 ? Screen::TextSizes : Screen::Tools);
             return Action::None;
         case Screen::Tools:
             toolsSel_ = sel_;

@@ -171,7 +171,7 @@ void record() {
         bool tell = false;
         {
             std::lock_guard lock(s_mutex);
-            tell = seconds / 10 != s_rec.seconds / 10;
+            tell = shownSeconds(seconds) != shownSeconds(s_rec.seconds);
             s_rec.seconds = seconds;
         }
         if (tell) post(Msg::Changed);

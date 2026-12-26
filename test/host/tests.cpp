@@ -147,6 +147,10 @@ static void testRefresh() {
     CHECK(p.needsFull(true) && !p.needsFull(false));
     for (int i = 0; i < 12; i++) p.done(false);
     CHECK(p.needsFull(false));
+    p.done(true);
+    for (int i = 0; i < 34; i++) p.ticked();  // a minute and a half of recording
+    CHECK(!p.needsFull(true));
+    CHECK(shownSeconds(0) == 0 && shownSeconds(1) == 1 && shownSeconds(9) == 9 && shownSeconds(14) == 10 && shownSeconds(15) == 15 && shownSeconds(299) == 295);
 }
 
 static bool feed(muse::Turn& t, const std::string& s, uint32_t now, size_t step = 7) {
@@ -324,6 +328,16 @@ static void testApp() {
 
     App t;  // text size: saved when leaving
     t.show(Screen::Setup);
+    t.onButton(tap(Button::Down), m);
+    CHECK(t.onButton(tap(Button::Middle), m) == Action::SwitchWifi);
+    m.wifiOn = false, m.wifi = Wifi::Off;
+    CHECK(t.onButton(tap(Button::Middle), m) == Action::SwitchWifi && t.screen() == Screen::Setup);
+    t.onButton(tap(Button::Up), m);
+    CHECK(t.onButton(tap(Button::Middle), m) == Action::None);  // no Wi-Fi to sync with
+    t.onButton(tap(Button::Down), m);
+    m.wifiOn = true, m.wifi = Wifi::NotSetUp;
+    CHECK(t.onButton(tap(Button::Middle), m) == Action::None);
+    m.wifi = Wifi::Connected;
     t.onButton(tap(Button::Down), m);
     CHECK(t.onButton(tap(Button::Middle), m) == Action::StartPortal);
     t.onButton(tap(Button::Down), m);
@@ -529,6 +543,10 @@ static void pictures(const std::string& dir) {
     m.portal = Portal::Off;
     m.wifi = Wifi::Failed;
     save(dir, "8-setup-failed", s, m);
+    m.wifiOn = false, m.wifi = Wifi::Off, m.gemini = false;
+    m.sync.state = Sync::Failed, m.sync.error = "The notes token isn't allowed to do this. Check its permissions.", m.sync.notice = "Your todo file wasn't found.";
+    save(dir, "45-setup-wifi-off", s, m);
+    m = sample();
     for (auto [scr, n] : {std::pair{Screen::Standby, "10-standby"}, {Screen::PoweredOff, "11-powered-off"}, {Screen::BatteryEmpty, "12-battery-empty"}}) {
         App z;
         z.show(scr);

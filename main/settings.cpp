@@ -158,6 +158,12 @@ void settings::saveBeeps(bool on) {
     if (n.ok_) check(nvs_set_i32(n.h_, "beeps", on)) && check(nvs_commit(n.h_));
 }
 
+bool settings::wifiOn() { return Nvs().num("wifi_on", 1); }
+void settings::saveWifiOn(bool on) {
+    Nvs n;
+    if (n.ok_) check(nvs_set_i32(n.h_, "wifi_on", on)) && check(nvs_commit(n.h_));
+}
+
 int settings::crashCount() { return Nvs().num("crashes", 0); }
 
 void settings::addCrash() {

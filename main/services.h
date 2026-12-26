@@ -43,11 +43,15 @@ std::string geminiModel();
 bool saveGemini(const std::string& key, const std::string& model);
 bool beeps();
 void saveBeeps(bool on);
+bool wifiOn();
+void saveWifiOn(bool on);
 }  // namespace settings
 
 namespace net {
 void init();
-void start();  // connects in the background; does nothing if not set up
+void start();  // connects in the background; does nothing if not set up or switched off
+void allow(bool on);  // the switch in Setup. start() or stop() must follow.
+bool allowed();
 void stop();
 Wifi state();
 bool wait(uint32_t ms, const volatile bool* cancel);  // true once connected
@@ -135,6 +139,7 @@ void connect();
 void checkCard();
 void saveTextSize(int size);
 void saveBeeps(bool on);
+void switchWifi(bool on);  // remembered through sleep and power off
 void recordingsChanged(bool send);       // saves the list, and perhaps sends what is waiting
 void recordingRemoved(int64_t id);
 void listBooks();                            // looks at what is on the card now

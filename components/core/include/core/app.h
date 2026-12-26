@@ -66,6 +66,7 @@ struct Model {
     std::string time, day, date;  // "2:14 PM", "Saturday", "December 26"; time empty if unknown
     std::string shortDate;        // "Saturday, Dec 26"
     Wifi wifi = Wifi::Off;
+    bool wifiOn = true;           // the switch in Setup
     std::string wifiName, address;
     int battery = -1;  // percent, -1 = unknown
     int batteryMv = 0;
@@ -100,10 +101,11 @@ enum class Screen : uint8_t {
     Recording, Recorded, PowerMenu, Standby, PoweredOff, BatteryEmpty
 };
 const char* screenName(Screen s);
+int shownSeconds(int recorded);  // what the recording screen counts: every second at first, later every 5
 std::string changedText(int64_t ms, time_t now);  // "Changed today, 2:05 PM"
 enum class Action {
     None, Sleep, PowerOff, StartPortal, StopPortal, StartSoak, StopSoak, StartNavTest, StopNavTest, RefreshCheck,
-    MusePair, MuseConfirm, MuseTest, MuseCancel, OpenNote, TickTodo, SyncNow, SaveTextSize, SwitchBeeps,
+    MusePair, MuseConfirm, MuseTest, MuseCancel, OpenNote, TickTodo, SyncNow, SaveTextSize, SwitchBeeps, SwitchWifi,
     StartRecording, KeepRecording, DeleteRecording, SetKind, RetryRecording, Play, StopPlaying,
     ListBooks, OpenBook, BookMoved
 };
@@ -208,10 +210,14 @@ public:
         quick_ = full ? 0 : quick_ + 1;
     }
     void reset() { first_ = true; }
+    // The clock on the recording screen changes very often, but only a few digits. One in 5 counts.
+    void ticked() {
+        if (++ticks_ % 5 == 0) quick_++;
+    }
     int quick() const { return quick_; }
 
 private:
     static constexpr int kSoft = 8, kHard = 20;
     bool first_ = true;
-    int quick_ = 0;
+    int quick_ = 0, ticks_ = 0;
 };

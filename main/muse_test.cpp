@@ -96,6 +96,13 @@ void askTask(void*) {
 
 void launch(TaskFunction_t task) {
     if (s_active.exchange(true)) return;
+    if (!net::allowed()) {
+        s_active = false;
+        MuseState m;
+        m.phase = resting();
+        m.note = "Wi-Fi is off. Turn it on in Setup first.";
+        return set(m);
+    }
     s_cancel = false;
     note(task == pairTask ? MusePhase::Pairing : MusePhase::Saving, "Starting…");
     if (xTaskCreatePinnedToCore(task, "muse", 12288, nullptr, 4, nullptr, 0) == pdPASS) return;

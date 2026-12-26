@@ -111,6 +111,7 @@ void readPower() {
 void readOthers() {
     readClock();
     s_model.wifi = net::state();
+    s_model.wifiOn = net::allowed();
     s_model.address = net::address();
     s_model.sdOk = sd::mounted();
     const work::View v = work::view();
@@ -143,12 +144,15 @@ bool draw(bool force, bool full = false) {
     Canvas c(s_frame);
     s_app.render(c, s_model);
     if (!force && s_haveShown && !memcmp(s_frame, s_shown, kFrameBytes)) return true;
-    full = full || s_policy.needsFull(s_app.screen() != s_shownScreen);
+    // While recording only the clock changes. The slow, flashing update waits until afterwards.
+    const bool tick = s_haveShown && !full && s_app.screen() == Screen::Recording && s_shownScreen == Screen::Recording && s_model.rec.busy();
+    full = full || (!tick && s_policy.needsFull(s_app.screen() != s_shownScreen));
     const esp_err_t err = epd::show(s_frame, full);
     memcpy(s_shown, s_frame, kFrameBytes);
     s_haveShown = true;
     s_shownScreen = s_app.screen();
-    if (err == ESP_OK) s_policy.done(full);
+    if (err == ESP_OK && tick) s_policy.ticked();
+    else if (err == ESP_OK) s_policy.done(full);
     else s_policy.reset();
     return err == ESP_OK;
 }
@@ -223,6 +227,7 @@ void act(Action a) {
             voicebox::setBeeps(s_model.beeps);
             work::saveBeeps(s_model.beeps);
             break;
+        case Action::SwitchWifi: work::switchWifi(!net::allowed()); break;
         case Action::StartRecording: voicebox::startRecording(); break;
         case Action::KeepRecording:
             voicebox::keep(s_app.recordingId(), s_app.kind());

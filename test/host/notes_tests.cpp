@@ -427,7 +427,7 @@ static void testRandomButtons(int seed) {
             m.muse.phase = static_cast<MusePhase>(rng() % 9);
             m.soak.running = rng() % 10 == 0;
             m.now = 1700000000 + rng();
-            m.gemini = rng() % 3, m.beeps = rng() % 2;
+            m.gemini = rng() % 3, m.beeps = rng() % 2, m.wifiOn = rng() % 3;
             auto rs = std::make_shared<voice::Recordings>();
             for (int n = rng() % 12; n > 0; n--) {
                 voice::Recording r;
@@ -472,6 +472,7 @@ static void testRandomButtons(int seed) {
         follow(ticked1);
         if (ticked1 == Action::KeepRecording) CHECK(was == Screen::Recorded && a.kind() == voice::Kind::Note && a.recordingId() == 1000);
         m.todos = rng() % 200 ? std::make_shared<std::vector<Todo>>(parseTodos(todo.shown())) : nullptr;
+        if (a.screen() == Screen::Home && rng() % 60 == 0) a.show(Screen::Tools);  // random presses seldom get that far down
         const ButtonEvent e = {static_cast<Button>(rng() % 5), rng() % 4 ? Press::Tap : Press::Hold};
         const Action act = a.onButton(e, m);
         follow(act);
@@ -512,7 +513,9 @@ static void testRandomButtons(int seed) {
             a.render(c, m);
         }
     }
-    for (int s = 0; s <= static_cast<int>(Screen::PowerMenu); s++) CHECK(seen[s] > 10);
+    const int rarest = static_cast<int>(std::min_element(seen, seen + static_cast<int>(Screen::PowerMenu) + 1) - seen);
+    printf("least seen: %s, %d times\n", screenName(static_cast<Screen>(rarest)), seen[rarest]);
+    CHECK(seen[rarest] > 10);
     printf("random buttons: %d notes opened, %d ticked, %d kept, %d deleted, %d books opened, %d pages turned\n", opened, ticked, kept, deleted, read, moved);
     CHECK(opened > 50 && ticked > 50 && kept > 10 && deleted > 10 && read > 100 && moved > 100);
     // From anywhere, holding the middle button leads home.

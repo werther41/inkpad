@@ -11,6 +11,7 @@ again, so a saved token can't be sent to another server. Redirects are not follo
 
 ## How sync works
 - Runs on wake, 3 seconds after ticking, every 15 minutes while awake, and from Setup > Sync now.
+- Setup > Turn Wi-Fi off keeps it off, through sleep and power off too, until it is turned on again. Ticks and recordings wait on the card.
 - Todos go first. inkpad never uploads a whole note: it asks the server to replace one line. It reads the file just before,
   and sends enough neighbouring text that only that line can match. If the todo changed meanwhile, nothing is written and
   you're told. If the same todo is in the file twice, it can't be ticked.

@@ -1,6 +1,7 @@
 # Voice notes (step 4)
 
-Hold BOOT, wait for the beep, talk, let go. Then choose Note, Todo or Discard; after 30 seconds it becomes a note.
+Hold BOOT, wait for the beep, talk, let go. The screen counts every second up to 10, then every 5,
+because it takes over half a second to change. Then choose Note, Todo or Discard; after 30 seconds it becomes a note.
 BOOT does nothing on the Muse screen (reserved for talking to Muse), during tests, and while the setup page is open.
 
 ## Setting up

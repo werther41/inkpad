@@ -25,7 +25,7 @@ constexpr const char *kTodoFile = "todo.txt", *kEditsFile = "edits.txt";
 constexpr int64_t kAfterChangeMs = 3000, kRegularMs = 15 * 60 * 1000, kRetryMs = 5 * 60 * 1000;
 constexpr size_t kMaxReply = 4 * 1024 * 1024;
 
-enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize, Beeps, Recordings, Removed, ListBooks, OpenBook };
+enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize, Beeps, Wifi, Recordings, Removed, ListBooks, OpenBook };
 struct Item {
     Job job;
     int size;
@@ -626,6 +626,11 @@ void workTask(void*) {
             }
             case Job::TextSize: settings::saveTextSize(i.size); break;
             case Job::Beeps: settings::saveBeeps(i.size); break;
+            case Job::Wifi:
+                settings::saveWifiOn(net::allowed());  // the last press counts
+                if (net::allowed()) net::start(), plan(0);
+                else net::stop();
+                break;
             case Job::Recordings:
                 voicebox::saveList();
                 if (i.size) plan(0);
@@ -681,6 +686,10 @@ void work::connect() { add(Job::Connect); }
 void work::checkCard() { add(Job::CheckCard); }
 void work::saveTextSize(int size) { add(Job::TextSize, size); }
 void work::saveBeeps(bool on) { add(Job::Beeps, on); }
+void work::switchWifi(bool on) {
+    net::allow(on);
+    add(Job::Wifi);
+}
 void work::recordingsChanged(bool send) { add(Job::Recordings, send); }
 void work::recordingRemoved(int64_t id) { add(Job::Removed, 0, id); }
 
