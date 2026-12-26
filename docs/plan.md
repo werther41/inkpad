@@ -39,15 +39,20 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
 
 ## Build order
 
-1. **Basic app and 24-hour test** (this version)
+1. **Basic app and stability test** (this version)
 2. Muse connection test: does it fit in memory?
 3. Notes and todos
 4. Voice notes
 5. Books
 6. Full Muse chat
 
-Step 1 passes after 24 hours of repeated screen, SD card, Wi-Fi and sleep tests with no
-crashes and no steady memory loss. Step 2 does not start before that.
+Step 1 passes after 3 hours of repeated screen, SD card, Wi-Fi and sleep tests with no crashes
+and no steady memory loss (shortened from 24 hours on 2026-12-26: ChronInkle's trouble was screens
+that stopped responding, which points to software).
+
+Step 3 moves SD card and network work off the screen task, and adds an automatic test that opens
+and closes every screen thousands of times, also while syncing. A 24-hour run comes back before
+inkpad is used every day.
 
 ## Obsidian sync (Fast Note Sync 3.7.0)
 
