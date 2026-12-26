@@ -10,7 +10,7 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
 | Area | Decision |
 |---|---|
 | Base | C++ on ESP-IDF 6.0.3 (required by the Muse SDK). Portrait, English with accented letters. App logic is separate from hardware and tested on the Mac. |
-| Font | Atkinson Hyperlegible Next (SIL OFL), converted to 1-bit bitmaps. |
+| Font | Atkinson Hyperlegible Next (SIL OFL), converted to 1-bit bitmaps. Default reading size: Medium (30 px), chosen on the device. |
 | Home | Next three todos, then Todos, Notes, Recordings, Books, Muse, Setup. |
 | Notes | Read-only copies of chosen folders on the SD card. Recent four first, then folders. No images at first. Pages, not scrolling. Checkboxes in ordinary notes cannot be ticked. |
 | Todos | One todo file; its path is a setting. File order, headings kept, done items hidden after the next sync. New items go at the end. |
@@ -62,6 +62,9 @@ crashes and no steady memory loss. Step 2 does not start before that.
 ## Still to prove on the device
 
 - Muse fits in memory beside everything else.
-- PWR reliably wakes it from deep sleep.
-- Screen updates are quick enough for comfortable use.
 - Battery use in sleep, and whether to power off after some days unused.
+
+## Proved on the device (2026-12-26)
+
+- Buttons, Wi-Fi setup, sleep and wake with PWR, and power off all work.
+- Quick screen updates take about 0.6 s and full ones 2.2 s. Menus feel quick enough.
