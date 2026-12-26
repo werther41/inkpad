@@ -1,0 +1,316 @@
+// inkpad: starts everything, then runs the screen and buttons from one task.
+#include <cstring>
+#include <ctime>
+#include <sys/time.h>
+#include "board/board.h"
+#include "board/pins.h"
+#include "core/app.h"
+#include "driver/rtc_io.h"
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_sleep.h"
+#include "esp_task_wdt.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "services.h"
+
+namespace {
+constexpr const char* TAG = "inkpad";
+constexpr int64_t kPowerReadMs = 10 * 1000, kWifiRetryMs = 60 * 1000;
+constexpr int kSoakSleepSeconds = 30;
+
+struct Message {
+    Msg kind;
+    ButtonEvent button;
+};
+QueueHandle_t s_queue;
+
+struct Resume {  // survives deep sleep, not power off
+    uint32_t magic;
+    uint8_t screen, selected;
+};
+RTC_DATA_ATTR Resume s_resume;
+constexpr uint32_t kResumeMagic = 0x52534D31;
+
+App s_app;
+Model s_model;
+RefreshPolicy s_policy;
+uint8_t *s_frame, *s_shown;
+Screen s_shownScreen = Screen::Home;
+bool s_haveShown;
+
+int64_t nowMs() { return esp_timer_get_time() / 1000; }
+
+void buttonTask(void*) {
+    diag::watchTask();
+    gpio_config_t cfg = {};
+    cfg.pin_bit_mask = 1ULL << pins::kUp | 1ULL << pins::kDown | 1ULL << pins::kMiddle | 1ULL << pins::kBoot;
+    cfg.mode = GPIO_MODE_INPUT;
+    cfg.pull_up_en = GPIO_PULLUP_ENABLE;
+    gpio_config(&cfg);
+    cfg.pin_bit_mask = 1ULL << pins::kPower;
+    cfg.pull_up_en = GPIO_PULLUP_DISABLE;
+    gpio_config(&cfg);
+    struct {
+        gpio_num_t pin;
+        int pressed;
+        ButtonTracker tracker;
+    } buttons[] = {
+        {pins::kUp, 0, {Button::Up, 0, true}},          {pins::kDown, 0, {Button::Down, 0, true}},
+        {pins::kMiddle, 0, {Button::Middle, 600, false}}, {pins::kBoot, 0, {Button::Boot, 300, false}},
+        {pins::kPower, 1, {Button::Power, 1000, false}},
+    };
+    TickType_t wake = xTaskGetTickCount();
+    while (true) {
+        for (auto& b : buttons) {
+            Message m = {Msg::Button, {}};
+            if (b.tracker.update(gpio_get_level(b.pin) == b.pressed, static_cast<uint32_t>(nowMs()), &m.button)) xQueueSend(s_queue, &m, 0);
+        }
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
+    }
+}
+
+void readClock() {
+    const time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    if (t.tm_year < 126) {  // before 2026: never set
+        s_model.time.clear();
+        s_model.shortDate.clear();
+        s_model.clockOk = false;
+        return;
+    }
+    s_model.clockOk = true;
+    char b[40];
+    const auto text = [&](const char* f) {
+        strftime(b, sizeof b, f, &t);
+        return std::string(b);
+    };
+    s_model.time = text("%I:%M %p");
+    if (s_model.time[0] == '0') s_model.time.erase(0, 1);
+    s_model.day = text("%A");
+    s_model.date = text("%B ") + std::to_string(t.tm_mday);
+    s_model.shortDate = text("%A, %b ") + std::to_string(t.tm_mday);
+}
+
+void readPower() {
+    const power::Status p = power::read();
+    s_model.powerChipOk = p.ok;
+    if (!p.ok) return;
+    s_model.battery = p.percent;
+    s_model.batteryMv = p.millivolts;
+    s_model.usb = p.usb;
+    s_model.charging = p.charging;
+}
+
+void readOthers() {
+    readClock();
+    s_model.wifi = net::state();
+    s_model.address = net::address();
+    s_model.sdOk = sd::mounted();
+    if (s_model.portal != Portal::Failed) s_model.portal = portal::isOpen() ? Portal::Open : Portal::Off;
+    s_model.soak = soak::snapshot();
+}
+
+// Draws the current screen if it changed (or if forced). Returns false on a display fault.
+bool draw(bool force, bool full = false) {
+    Canvas c(s_frame);
+    s_app.render(c, s_model);
+    if (!force && s_haveShown && !memcmp(s_frame, s_shown, kFrameBytes)) return true;
+    full = full || s_policy.needsFull(s_app.screen() != s_shownScreen);
+    const esp_err_t err = epd::show(s_frame, full);
+    memcpy(s_shown, s_frame, kFrameBytes);
+    s_haveShown = true;
+    s_shownScreen = s_app.screen();
+    if (err == ESP_OK) s_policy.done(full);
+    else s_policy.reset();
+    return err == ESP_OK;
+}
+
+[[noreturn]] void deepSleep(int seconds) {
+    epd::sleep();
+    sd::unmount();
+    gpio_set_level(pins::kSpeakerAmp, 0);
+    gpio_hold_en(pins::kSpeakerAmp);
+    gpio_deep_sleep_hold_en();
+    // A PWR press that is still down would wake it straight away.
+    for (int i = 0; i < 200 && gpio_get_level(pins::kPower); i++) vTaskDelay(pdMS_TO_TICKS(25));
+    vTaskDelay(pdMS_TO_TICKS(50));
+    ESP_ERROR_CHECK(esp_sleep_enable_ext1_wakeup_io(1ULL << pins::kPower, ESP_EXT1_WAKEUP_ANY_HIGH));
+    if (seconds) ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(seconds * 1000000ULL));
+    ESP_LOGI(TAG, "sleeping");
+    esp_deep_sleep_start();
+}
+
+[[noreturn]] void standby() {
+    s_resume = {kResumeMagic, static_cast<uint8_t>(s_app.screen()), static_cast<uint8_t>(s_app.selected())};
+    portal::close();
+    net::stop();
+    diag::log("sleep, battery " + std::to_string(s_model.battery) + "% " + std::to_string(s_model.batteryMv) + " mV");
+    s_app.show(Screen::Standby);
+    draw(true, true);
+    deepSleep(0);
+}
+
+[[noreturn]] void powerOff(Screen last) {
+    esp_task_wdt_delete(nullptr);  // waiting for the test to stop can take a while
+    soak::stop(true);
+    portal::close();
+    net::stop();
+    diag::log(last == Screen::BatteryEmpty ? "power off: battery empty" : "power off");
+    s_resume = {};
+    s_app.show(last);
+    readPower();
+    draw(true, true);
+    epd::sleep();
+    sd::unmount();
+    power::off();
+    vTaskDelay(pdMS_TO_TICKS(3000));
+    deepSleep(0);  // still running, so USB is keeping the power on
+}
+
+void act(Action a) {
+    switch (a) {
+        case Action::Sleep: standby();
+        case Action::PowerOff: powerOff(Screen::PoweredOff);
+        case Action::StartPortal:
+            s_model.portal = portal::open() ? Portal::Open : Portal::Failed;
+            s_model.portalPassword = portal::password();
+            break;
+        case Action::StopPortal:
+            portal::close();
+            net::start();
+            break;
+        case Action::StartSoak: soak::start(); break;
+        case Action::StopSoak: soak::stop(false); break;
+        case Action::RefreshCheck:
+            if (sd::mount()) sd::space(&s_model.sdTotalMb, &s_model.sdFreeMb);
+            break;
+        case Action::None: break;
+    }
+}
+
+void uiTask(void*) {
+    diag::watchTask();
+    ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
+    int64_t lastInput = nowMs(), lastPower = nowMs(), lastWifi = nowMs();
+    int lowReadings = 0;
+    while (true) {
+        esp_task_wdt_reset();
+        readOthers();
+        if (nowMs() - lastPower > kPowerReadMs) {
+            lastPower = nowMs();
+            readPower();
+            // Two signs together, so a badly calibrated gauge alone can't switch it off.
+            const bool low = s_model.battery >= 0 && s_model.battery <= 5 && s_model.batteryMv < 3500 && !s_model.usb;
+            lowReadings = low ? lowReadings + 1 : 0;
+            if (lowReadings >= 3) powerOff(Screen::BatteryEmpty);
+        }
+        draw(false);
+
+        Message m;
+        if (xQueueReceive(s_queue, &m, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            do {  // take everything waiting, then draw once
+                if (m.kind == Msg::Button) {
+                    lastInput = nowMs();
+                    if (s_model.portal == Portal::Failed) s_model.portal = Portal::Off;
+                    readOthers();
+                    act(s_app.onButton(m.button, s_model));
+                } else if (m.kind == Msg::SoakFrame) {
+                    readOthers();
+                    soak::frameShown(draw(true));
+                } else if (m.kind == Msg::SoakSleep && soak::snapshot().running) {
+                    if (s_app.screen() != Screen::PowerMenu) s_app.show(Screen::Soak);
+                    net::stop();
+                    deepSleep(kSoakSleepSeconds);
+                }
+            } while (xQueueReceive(s_queue, &m, 0) == pdTRUE);
+        }
+
+        if (portal::saved()) {
+            vTaskDelay(pdMS_TO_TICKS(1500));  // let the phone receive the answer
+            portal::close();
+            s_model.wifiName = settings::wifiName();
+            net::start();
+            lastInput = lastWifi = nowMs();
+        }
+        const bool testing = soak::snapshot().running;
+        if (testing || net::state() != Wifi::Failed) lastWifi = nowMs();
+        else if (nowMs() - lastWifi > kWifiRetryMs) {
+            lastWifi = nowMs();
+            net::start();
+        }
+        s_model.soak = soak::snapshot();
+        const uint32_t limit = s_app.idleLimitMs(s_model);
+        if (!limit) lastInput = nowMs();
+        else if (nowMs() - lastInput > limit) {
+            if (!portal::isOpen()) standby();
+            act(Action::StopPortal);
+            lastInput = nowMs();
+        }
+    }
+}
+}  // namespace
+
+void post(Msg kind) {
+    const Message m = {kind, {}};
+    if (s_queue) xQueueSend(s_queue, &m, 0);
+}
+
+extern "C" void app_main() {
+    // Pins left over from deep sleep.
+    gpio_deep_sleep_hold_dis();
+    gpio_config_t amp = {};
+    amp.pin_bit_mask = 1ULL << pins::kSpeakerAmp;
+    amp.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&amp);
+    gpio_set_level(pins::kSpeakerAmp, 0);
+    gpio_hold_dis(pins::kSpeakerAmp);
+    rtc_gpio_deinit(pins::kPower);
+
+    const BootKind boot = diag::bootKind();
+    ESP_LOGI(TAG, "inkpad %s, %s", esp_app_get_description()->version, diag::bootReason());
+    s_queue = xQueueCreate(32, sizeof(Message));
+    settings::init();
+    settings::applyTimeZone();
+
+    // A missing chip or card must not stop the rest from working.
+    if (i2c::init() != ESP_OK) ESP_LOGE(TAG, "I2C bus failed");
+    power::init();
+    vTaskDelay(pdMS_TO_TICKS(20));  // screen power settles
+    rtc::init();
+    timeval tv = {};
+    if (rtc::get(&tv.tv_sec)) settimeofday(&tv, nullptr);
+    if (epd::init() != ESP_OK) ESP_LOGE(TAG, "screen failed to start");
+    sd::mount();
+    diag::saveCrashReport();
+    diag::log(std::string("start: ") + diag::bootReason() + ", free memory " +
+              std::to_string(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) + " internal, " +
+              std::to_string(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) + " external");
+
+    s_frame = static_cast<uint8_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM));
+    s_shown = static_cast<uint8_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM));
+    ESP_ERROR_CHECK(s_frame && s_shown ? ESP_OK : ESP_ERR_NO_MEM);
+    s_model.version = esp_app_get_description()->version;
+    s_model.crashReports = settings::crashCount();
+    s_model.wifiName = settings::wifiName();
+    s_model.portalName = portal::kName;
+    readPower();
+
+    net::init();
+    soak::init(boot);
+    if (soak::snapshot().running) s_app.show(Screen::Soak);
+    else {
+        if (boot == BootKind::PlannedWake && s_resume.magic == kResumeMagic) s_app.restore(s_resume.screen, s_resume.selected);
+        net::start();
+    }
+    if (s_app.screen() == Screen::Check) act(Action::RefreshCheck);
+
+    ESP_ERROR_CHECK(xTaskCreatePinnedToCore(buttonTask, "buttons", 4096, nullptr, 10, nullptr, 1) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(xTaskCreatePinnedToCore(uiTask, "ui", 10240, nullptr, 5, nullptr, 1) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    esp_ota_mark_app_valid_cancel_rollback();
+}

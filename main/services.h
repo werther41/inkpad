@@ -1,0 +1,65 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+#include "core/app.h"
+#include "core/soak.h"
+
+// Messages to the main (screen) task.
+enum class Msg : uint8_t { Button, Changed, SoakFrame, SoakSleep };
+void post(Msg m);  // safe from any task; drops the message if the queue is full
+
+// Values kept in internal flash.
+namespace settings {
+void init();
+std::string wifiName();
+std::string wifiPassword();
+bool saveWifi(const std::string& name, const std::string& password);
+int timeZone();
+void saveTimeZone(int index);  // also applies it
+void applyTimeZone();
+SoakRecord loadSoak();
+bool saveSoak(const SoakRecord& r);
+int crashCount();
+void addCrash();
+}  // namespace settings
+
+namespace net {
+void init();
+void start();  // connects in the background; does nothing if not set up
+void stop();
+Wifi state();
+bool wait(uint32_t ms, const volatile bool* cancel);  // true once connected
+std::string address();
+bool resolves(const char* host);
+std::vector<std::string> scan();
+bool startAccessPoint(const char* name, const std::string& password);
+}  // namespace net
+
+namespace portal {
+constexpr const char* kName = "inkpad-setup";
+bool open();
+void close();
+bool isOpen();
+bool saved();  // true once after new settings were saved
+std::string password();
+}  // namespace portal
+
+namespace diag {
+BootKind bootKind();
+const char* bootReason();
+void saveCrashReport();              // moves a crash report from flash to the SD card
+void log(const std::string& text);   // to serial and /sd/inkpad/logs/events.log
+std::string stamp();                 // "2026-12-26 14:14:05"
+void watchTask();                    // include the calling task in lowestStack()
+void unwatchTask();
+uint32_t lowestStack();
+}  // namespace diag
+
+namespace soak {
+void init(BootKind kind);   // carries on if a test was running
+SoakRecord snapshot();
+void start();
+void stop(bool wait);
+void frameShown(bool ok);   // the main task answers Msg::SoakFrame with this
+}  // namespace soak

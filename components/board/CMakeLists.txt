@@ -1,0 +1,4 @@
+idf_component_register(SRCS "epd.cpp" "power.cpp" "clock.cpp" "sdcard.cpp" "i2c.cpp"
+                       INCLUDE_DIRS "include"
+                       REQUIRES core
+                       PRIV_REQUIRES esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_sdmmc sdmmc fatfs vfs esp_timer heap)

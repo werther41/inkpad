@@ -1,0 +1,67 @@
+# inkpad: plan
+
+Personal firmware for the Waveshare ESP32-S3-ePaper-3.97. Agreed 2026-12-26.
+Screen designs: [mockups/all-screens.png](mockups/all-screens.png).
+
+## What it does
+
+Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
+
+| Area | Decision |
+|---|---|
+| Base | C++ on ESP-IDF 6.0.3 (required by the Muse SDK). Portrait, English with accented letters. App logic is separate from hardware and tested on the Mac. |
+| Font | Atkinson Hyperlegible Next (SIL OFL), converted to 1-bit bitmaps. |
+| Home | Next three todos, then Todos, Notes, Recordings, Books, Muse, Setup. |
+| Notes | Read-only copies of chosen folders on the SD card. Recent four first, then folders. No images at first. Pages, not scrolling. Checkboxes in ordinary notes cannot be ticked. |
+| Todos | One todo file; its path is a setting. File order, headings kept, done items hidden after the next sync. New items go at the end. |
+| Voice | Hold BOOT, up to 5 minutes. Audio is saved first, then Note / Todo / Discard. No choice in 30 seconds means Note. Gemini tidies speech without summarizing, titles notes, and splits separate todos. |
+| Recordings | Notes go to `Inbox`. Audio is deleted 30 days later, never before it is transcribed and uploaded. Waiting items are sent when awake with Wi-Fi. |
+| Books | EPUB and Markdown from the SD card. Text only, font size, chapters, saved position. |
+| Muse | Separate screen. Hold BOOT to talk, text replies, no automatic access to notes. |
+| Sync | On wake, after changes, and on request. |
+| Sleep | After 5 minutes idle, 15 while reading. Standby shows date, battery and last sync. Only PWR wakes it, back to the same place. |
+| Sound | Start and stop beeps (can be turned off), and playback the user asks for. |
+| Setup | Temporary web page on the device's own Wi-Fi. Secrets live in internal flash, not on the SD card. |
+| Updates | USB. Two app slots are reserved so wireless updates can come later. |
+| Privacy | No PIN or encryption. If the device is lost, revoke its sync token. |
+
+## Buttons
+
+| Button | Action |
+|---|---|
+| Up / Down | Move, or turn the page |
+| Middle press / hold | Select / back |
+| BOOT hold | Record (on the Muse screen: talk to Muse) |
+| PWR press | Sleep or wake |
+| PWR hold 1 s | Power-off menu |
+| PWR hold 6 s | Forced power off by the power chip |
+| PWR hold while off | Power on |
+
+## Build order
+
+1. **Basic app and 24-hour test** (this version)
+2. Muse connection test: does it fit in memory?
+3. Notes and todos
+4. Voice notes
+5. Books
+6. Full Muse chat
+
+Step 1 passes after 24 hours of repeated screen, SD card, Wi-Fi and sleep tests with no
+crashes and no steady memory loss. Step 2 does not start before that.
+
+## Obsidian sync (Fast Note Sync 3.7.0)
+
+- HTTPS, `token` header, with a token limited to notes in one vault.
+- `GET /api/notes` lists notes; `GET /api/note` reads one.
+- `POST /api/note` accepts `baseHash`, but the REST handler does not check it, so a whole-note
+  save can overwrite newer edits. **Never save an existing note as a whole.**
+- Tick a todo with `POST /api/note/replace`, exact text and `failIfNoMatch: true`. Refuse when the
+  same line appears more than once.
+- New notes use `createOnly: true`. New todos use `/api/note/append`.
+
+## Still to prove on the device
+
+- Muse fits in memory beside everything else.
+- PWR reliably wakes it from deep sleep.
+- Screen updates are quick enough for comfortable use.
+- Battery use in sleep, and whether to power off after some days unused.

@@ -1,0 +1,121 @@
+#include "board/board.h"
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "board/pins.h"
+#include "driver/sdmmc_host.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_vfs_fat.h"
+#include "sdmmc_cmd.h"
+
+namespace {
+constexpr const char* TAG = "sd";
+std::recursive_mutex s_mutex;
+sdmmc_card_t* s_card;
+using Lock = std::lock_guard<std::recursive_mutex>;
+
+bool writeAll(FILE* f, const void* p, size_t n) {
+    const bool ok = fwrite(p, 1, n, f) == n && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    return fclose(f) == 0 && ok;
+}
+}  // namespace
+
+bool sd::mount() {
+    Lock lock(s_mutex);
+    if (s_card) return true;
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+    slot.width = 4;
+    slot.clk = pins::kSdClk;
+    slot.cmd = pins::kSdCmd;
+    slot.d0 = pins::kSdD0;
+    slot.d1 = pins::kSdD1;
+    slot.d2 = pins::kSdD2;
+    slot.d3 = pins::kSdD3;
+    slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+    esp_vfs_fat_sdmmc_mount_config_t cfg = {};
+    cfg.format_if_mount_failed = false;  // never erase the user's card
+    cfg.max_files = 6;
+    const esp_err_t err = esp_vfs_fat_sdmmc_mount(kRoot, &host, &slot, &cfg, &s_card);
+    if (err != ESP_OK) {
+        s_card = nullptr;
+        ESP_LOGW(TAG, "no usable card: %s", esp_err_to_name(err));
+        return false;
+    }
+    mkdir("/sd/inkpad", 0775);
+    mkdir("/sd/inkpad/logs", 0775);
+    return true;
+}
+
+void sd::unmount() {
+    Lock lock(s_mutex);
+    if (s_card) esp_vfs_fat_sdcard_unmount(kRoot, s_card);
+    s_card = nullptr;
+}
+
+bool sd::mounted() {
+    Lock lock(s_mutex);
+    return s_card;
+}
+
+bool sd::space(int* totalMb, int* freeMb) {
+    Lock lock(s_mutex);
+    uint64_t total, free;
+    if (!s_card || esp_vfs_fat_info(kRoot, &total, &free) != ESP_OK) return false;
+    *totalMb = static_cast<int>(total >> 20);
+    *freeMb = static_cast<int>(free >> 20);
+    return true;
+}
+
+bool sd::append(const std::string& path, const std::string& text) {
+    Lock lock(s_mutex);
+    if (!mount()) return false;
+    FILE* f = fopen(path.c_str(), "a");
+    if (f && writeAll(f, text.data(), text.size())) return true;
+    ESP_LOGW(TAG, "write failed, will look for the card again");
+    unmount();
+    return false;
+}
+
+esp_err_t sd::selfTest(uint32_t seed) {
+    Lock lock(s_mutex);
+    if (!mount()) return ESP_ERR_NOT_FOUND;
+    constexpr const char* kPath = "/sd/inkpad/selftest.tmp";
+    constexpr size_t kBlock = 8192;
+    constexpr int kBlocks = 32;
+    auto* buf = static_cast<uint32_t*>(heap_caps_malloc(kBlock, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    if (!buf) return ESP_ERR_NO_MEM;
+    const auto next = [](uint32_t& x) {  // xorshift: repeatable noise
+        x ^= x << 13;
+        x ^= x >> 17;
+        return x ^= x << 5;
+    };
+    esp_err_t err = ESP_OK;
+    uint32_t x = seed | 1;
+    FILE* f = fopen(kPath, "wb");
+    if (!f) err = ESP_FAIL;
+    for (int b = 0; f && err == ESP_OK && b < kBlocks; b++) {
+        for (size_t i = 0; i < kBlock / 4; i++) buf[i] = next(x);
+        if (fwrite(buf, 1, kBlock, f) != kBlock) err = ESP_FAIL;
+    }
+    if (f && !writeAll(f, "", 0)) err = ESP_FAIL;
+    x = seed | 1;
+    f = err == ESP_OK ? fopen(kPath, "rb") : nullptr;
+    if (err == ESP_OK && !f) err = ESP_FAIL;
+    for (int b = 0; f && err == ESP_OK && b < kBlocks; b++) {
+        if (fread(buf, 1, kBlock, f) != kBlock) err = ESP_FAIL;
+        for (size_t i = 0; err == ESP_OK && i < kBlock / 4; i++)
+            if (buf[i] != next(x)) err = ESP_ERR_INVALID_CRC;
+    }
+    if (f) fclose(f);
+    unlink(kPath);
+    free(buf);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "self test: %s", esp_err_to_name(err));
+        unmount();
+    }
+    return err;
+}
