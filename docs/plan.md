@@ -43,9 +43,9 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
    The Mac lost the USB connection at one planned sleep, 02:19:58, until the cable was replugged; inkpad kept running. Cause unknown.)
 2. Muse connection test: does it fit in memory? (0.2.0, installed 2026-12-26; paired and message answered in 8 s and 4 s with the real app and service.
    Free internal memory fell from 197 KB to 10 KB meanwhile; fixed, now never below 149 KB. Open: code 502 after a pause. See muse.md.)
-3. Notes and todos (works on the device with the user's server, 2026-12-26. The hour-long screen test hasn't been run. See notes.md.)
+3. Notes and todos (works on the device with the user's server, 2026-12-26. The hour-long screen test passed on 0.4.0: 5,000 presses, stuck 0, 69 syncs. See notes.md.)
 4. Voice notes (0.4.0, works on the device: recording, playback, Gemini, saving to Inbox, 2026-12-26. See voice.md.)
-5. Books (0.5.0, tested on the Mac 2026-12-26, not yet on the device. See books.md.)
+5. Books (0.5.0, tested on the Mac and installed 2026-12-26; reading on the device not yet tested. See books.md.)
 6. Full Muse chat
 
 Step 1 passes after 3 hours of repeated screen, SD card, Wi-Fi and sleep tests with no crashes
