@@ -3,6 +3,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "books/book.h"
+#include "books/shelf.h"
 #include "core/buttons.h"
 #include "core/canvas.h"
 #include "core/document.h"
@@ -42,6 +44,15 @@ struct RecorderState {
     bool busy() const { return phase == Starting || phase == Running || phase == Saving; }
 };
 
+// The answer to App's last request to open a book, a chapter or the next part.
+struct Reading {
+    int request = 0;                         // which request this answers
+    std::shared_ptr<const books::Book> book;
+    std::shared_ptr<const BookPart> part;
+    uint32_t offset = 0;                     // the place in the part to show
+    std::string error;                       // it couldn't be opened
+};
+
 // Presses buttons by itself, thousands of times, to find screens that stop responding.
 struct NavTest {
     bool running = false;
@@ -74,6 +85,9 @@ struct Model {
     std::shared_ptr<const std::vector<notes::Todo>> todos;  // null until read from the card
     std::shared_ptr<const Document> doc;                    // the note opened last
     int64_t docFailed = 0;                                  // a note that couldn't be opened
+    std::shared_ptr<const books::Shelf> shelf;              // null until read from the card
+    bool lookingForBooks = false;
+    Reading reading;
     int64_t up = 0;  // milliseconds since it was switched on
     RecorderState rec;
     std::shared_ptr<const voice::Recordings> recordings;    // null until read from the card
@@ -82,7 +96,7 @@ struct Model {
 };
 
 enum class Screen : uint8_t {
-    Home, Todos, Notes, Folder, Note, Recordings, OneRecording, Muse, Setup, Tools, Soak, NavTest, Check, TextSizes,  // those up to here can be returned to
+    Home, Todos, Notes, Folder, Note, Recordings, OneRecording, Books, Reading, BookMenu, Contents, Muse, Setup, Tools, Soak, NavTest, Check, TextSizes,  // those up to here can be returned to
     Recording, Recorded, PowerMenu, Standby, PoweredOff, BatteryEmpty
 };
 const char* screenName(Screen s);
@@ -90,21 +104,24 @@ std::string changedText(int64_t ms, time_t now);  // "Changed today, 2:05 PM"
 enum class Action {
     None, Sleep, PowerOff, StartPortal, StopPortal, StartSoak, StopSoak, StartNavTest, StopNavTest, RefreshCheck,
     MusePair, MuseConfirm, MuseTest, MuseCancel, OpenNote, TickTodo, SyncNow, SaveTextSize, SwitchBeeps,
-    StartRecording, KeepRecording, DeleteRecording, SetKind, RetryRecording, Play, StopPlaying
+    StartRecording, KeepRecording, DeleteRecording, SetKind, RetryRecording, Play, StopPlaying,
+    ListBooks, OpenBook, BookMoved
 };
 
 // Where the person is. Plain data, because it is kept through sleep.
 struct Place {
     uint8_t screen = 0, from = 0;
     int16_t home = 0, setup = 0, tools = 0, list = 0, folderSel = 0, page = 0;
-    int64_t note = 0, recording = 0;
+    int64_t note = 0, recording = 0, book = 0;
+    int32_t section = 0;
+    uint32_t offset = 0;
     char folder[120] = {};
 };
 
 class App {
 public:
     Action onButton(const ButtonEvent& e, const Model& m);
-    Action tick(const Model& m);  // call before drawing: follows the recorder
+    Action tick(const Model& m);  // call before drawing: follows the recorder and the opened book
     void render(Canvas& c, const Model& m) const;
     Screen screen() const { return screen_; }
     int selected() const { return sel_; }
@@ -112,6 +129,20 @@ public:
     const std::string& todoLine() const { return tick_; }  // for TickTodo
     int64_t recordingId() const { return recording_; }     // for the recording actions
     voice::Kind kind() const { return kind_; }             // for KeepRecording and SetKind
+    struct BookRequest {
+        int64_t id;
+        int number, section;
+        uint32_t offset;
+        int chapter;  // -1, or go to where this one begins
+    };
+    const BookRequest& bookRequest() const { return want_; }  // for OpenBook
+    struct BookPlace {
+        int64_t id;
+        int section;
+        uint32_t offset;
+        int percent;
+    };
+    BookPlace bookPlace() const { return {book_, section_, offset_, percent_}; }  // for BookMoved
     int textSize() const { return size_; }                 // for SaveTextSize
     void say(const std::string& s) { message_ = s; }       // shown until the next press
     void show(Screen s);
@@ -120,10 +151,15 @@ public:
     uint32_t idleLimitMs(const Model& m) const;  // 0 = stay awake
 
 private:
-    Screen screen_ = Screen::Home, before_ = Screen::Home, from_ = Screen::Notes, recFrom_ = Screen::Home;
+    Screen screen_ = Screen::Home, before_ = Screen::Home, from_ = Screen::Notes, recFrom_ = Screen::Home, sizeFrom_ = Screen::Setup;
     int sel_ = 0, homeSel_ = 0, setupSel_ = 0, toolsSel_ = 0, listSel_ = 0, folderSel_ = 0, beforeSel_ = 0, recSel_ = 0, recFromSel_ = 0;
     int size_ = 1, page_ = 0;
     int64_t note_ = 0, recording_ = 0, askedAt_ = 0;
+    int64_t book_ = 0, shelfKey_ = 0;  // the open book; the one selected in the list
+    int section_ = 0, percent_ = 0, shelfSel_ = 0, jump_ = -1;
+    uint32_t offset_ = 0;
+    BookRequest want_ = {};
+    bool asking_ = false, moved_ = false;
     voice::Kind kind_ = voice::Kind::Note;
     bool sure_ = false;  // pressed Delete once
     std::string folder_, tick_, message_;
@@ -143,6 +179,20 @@ private:
     void drawRecordings(Canvas& c, const Model& m) const;
     void drawOneRecording(Canvas& c, const Model& m) const;
     void move(int step, const Model& m);
+    struct Here {
+        const BookPart* part;  // null if not opened yet
+        uint32_t offset;
+    };
+    Here here(const Model& m) const;
+    bool failed(const Model& m) const { return m.reading.request == want_.number && !m.reading.error.empty(); }
+    Action ask(int section, uint32_t offset, int chapter = -1);
+    void adopt(const Model& m);
+    void turn(int step, const Model& m);
+    int shelfIndex(const Model& m) const;
+    void drawBooks(Canvas& c, const Model& m) const;
+    void drawReading(Canvas& c, const Model& m) const;
+    void drawBookMenu(Canvas& c, const Model& m) const;
+    void drawContents(Canvas& c, const Model& m) const;
     std::vector<int> visibleTodos(const Model& m) const;
     int todoIndex(const Model& m, const std::vector<int>& visible) const;
     void drawTodos(Canvas& c, const Model& m) const;

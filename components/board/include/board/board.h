@@ -66,6 +66,8 @@ bool overwrite(const std::string& path, size_t offset, const std::string& data);
 size_t readAt(const std::string& path, size_t offset, void* data, size_t size);
 int64_t size(const std::string& path);  // -1: not there
 bool list(const std::string& folder, std::vector<std::pair<std::string, int64_t>>& files);  // names and sizes
+// Files in a folder and the folders in it, with paths below it. Hidden ones are left out.
+bool tree(const std::string& folder, int depth, std::vector<std::pair<std::string, int64_t>>& files);
 // Writes, reads back and removes a test file.
 esp_err_t selfTest(uint32_t seed);
 }  // namespace sd

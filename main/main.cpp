@@ -33,7 +33,7 @@ QueueHandle_t s_queue;
 // Survive deep sleep, not power off.
 RTC_DATA_ATTR uint32_t s_resumeMagic;
 RTC_DATA_ATTR uint8_t s_resume[sizeof(Place)];
-constexpr uint32_t kResumeMagic = 0x52534D33;
+constexpr uint32_t kResumeMagic = 0x52534D34;
 
 App s_app;
 Model s_model;
@@ -124,6 +124,9 @@ void readOthers() {
     s_model.sdTotalMb = v.sdTotalMb, s_model.sdFreeMb = v.sdFreeMb;
     s_model.up = nowMs();
     s_model.gemini = v.gemini;
+    s_model.shelf = v.shelf;
+    s_model.lookingForBooks = v.lookingForBooks;
+    s_model.reading = v.reading;
     const voicebox::View r = voicebox::view();
     s_model.recordings = r.recordings;
     s_model.rec = r.rec;
@@ -170,6 +173,7 @@ bool draw(bool force, bool full = false) {
     memcpy(s_resume, &place, sizeof place);
     s_resumeMagic = kResumeMagic;
     voicebox::stop();
+    work::saveBooks();
     musetest::stop(true);
     portal::close();
     net::stop();
@@ -183,6 +187,7 @@ bool draw(bool force, bool full = false) {
     esp_task_wdt_delete(nullptr);  // waiting for the test to stop can take a while
     soak::stop(true);
     voicebox::stop();
+    work::saveBooks();
     musetest::stop(false);
     portal::close();
     net::stop();
@@ -237,6 +242,11 @@ void act(Action a) {
             break;
         case Action::Play: voicebox::play(s_app.recordingId()); break;
         case Action::StopPlaying: voicebox::stopPlaying(); break;
+        case Action::ListBooks: work::listBooks(); break;
+        case Action::OpenBook: work::openBook(s_app.bookRequest(), s_model.textSize); break;
+        case Action::BookMoved:
+            if (!navtest::snapshot().running) work::bookMoved(s_app.bookPlace());  // the screen test must not lose anyone's place
+            break;
         case Action::StartNavTest: navtest::start(); break;
         case Action::StopNavTest: navtest::stop(); break;
         case Action::StartSoak:
@@ -287,7 +297,7 @@ void uiTask(void*) {
                 } else if (m.kind == Msg::TestButton) {
                     readOthers();
                     const Action a = s_app.onButton(m.button, s_model);
-                    if (a == Action::OpenNote || a == Action::RefreshCheck) act(a);  // the rest would change something
+                    if (a == Action::OpenNote || a == Action::RefreshCheck || a == Action::OpenBook || a == Action::ListBooks) act(a);  // the rest would change something
                     tested = true;
                 } else if (m.kind == Msg::SoakFrame) {
                     readOthers();

@@ -3,7 +3,7 @@
 Personal firmware for the Waveshare ESP32-S3-ePaper-3.97. The plan and decisions are in
 [docs/plan.md](docs/plan.md).
 
-**Now: step 4**, voice notes ([docs/voice.md](docs/voice.md)), on top of notes and todos ([docs/notes.md](docs/notes.md)), the Muse connection test
+**Now: step 5**, books ([docs/books.md](docs/books.md)), on top of voice notes ([docs/voice.md](docs/voice.md)), notes and todos ([docs/notes.md](docs/notes.md)), the Muse connection test
 ([docs/muse.md](docs/muse.md)) and step 1: screen, buttons, SD card,
 Wi-Fi setup, sleep, power off, and a stability test.
 
@@ -23,6 +23,7 @@ Wi-Fi setup, sleep, power off, and a stability test.
 | `components/core` | Screens, text, button timing, test rules. No hardware, runs on the Mac. |
 | `components/board` | Drivers: screen, power chip, clock, SD card, sound. |
 | `components/notes` | Notes list, todos, sync. No hardware. |
+| `components/books` | EPUB and Markdown books, the list of books. No hardware. |
 | `components/voice` | Recordings list, Gemini request and answer, upload. No hardware. |
 | `components/muse` | Messages to and from Muse. No hardware. |
 | `components/noise_core`, `secure_random`, `mg_link_setup`, `cjson` | Copied libraries, see docs/muse.md. |

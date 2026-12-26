@@ -2,8 +2,10 @@
 // "sync" talks to the notes server, which can take minutes the first time.
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <mutex>
 #include "board/board.h"
+#include "core/reader.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -23,7 +25,7 @@ constexpr const char *kTodoFile = "todo.txt", *kEditsFile = "edits.txt";
 constexpr int64_t kAfterChangeMs = 3000, kRegularMs = 15 * 60 * 1000, kRetryMs = 5 * 60 * 1000;
 constexpr size_t kMaxReply = 4 * 1024 * 1024;
 
-enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize, Beeps, Recordings, Removed };
+enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize, Beeps, Recordings, Removed, ListBooks, OpenBook };
 struct Item {
     Job job;
     int size;
@@ -41,6 +43,14 @@ int64_t s_due = -1;  // when to sync next; -1 = not planned
 std::atomic<bool> s_busyPortal{false};  // the setup page has the radio; also ends a running sync
 std::atomic<bool> s_syncing{false}, s_reload{false};
 std::mutex s_todoFiles;  // both tasks save the todo files
+
+constexpr const char *kBooks = "/sd/books/", *kShelfFile = "/sd/inkpad/books.json";
+constexpr int64_t kSaveBooksMs = 20 * 1000;
+App::BookRequest s_wanted;   // with s_mutex, like the next three
+int s_wantedSize;
+int64_t s_saveBooksAt = -1;  // -1: nothing to save
+bool s_details = false;      // some titles are still to be read
+std::mutex s_shelfFile;
 
 int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
@@ -242,7 +252,7 @@ private:
     std::string key_;
 };
 
-class App : public notes::Host {
+class NotesHost : public notes::Host {
 public:
     bool cancelled() override { return Http::interrupted(); }
     void progress(int done, int total) override {
@@ -305,7 +315,7 @@ void syncOnce(notes::Library& library) {
     heap_caps_monitor_local_minimum_free_size_start();
     Http http(s);
     Card card;
-    App app;
+    NotesHost app;
     int sent = 0;
     if (voicebox::anyWaiting()) {
         Gemini gemini(key);
@@ -350,12 +360,163 @@ void syncTask(void*) {
     }
 }
 
+// ---- Books ----
+
+class BookFile : public books::Source {  // reads ahead, because opening the file each time is slow
+public:
+    explicit BookFile(const std::string& path) : path_(path), size_(sd::size(path)), piece_(32 * 1024) {}
+    int64_t size() override { return size_; }
+    size_t read(size_t at, void* to, size_t n) override {
+        size_t done = 0;
+        while (done < n) {
+            if (at < from_ || at >= from_ + have_) {
+                from_ = at;
+                have_ = sd::readAt(path_, at, piece_.data(), piece_.size());
+                if (!have_) break;
+            }
+            const size_t part = std::min(n - done, from_ + have_ - at);
+            memcpy(static_cast<uint8_t*>(to) + done, piece_.data() + (at - from_), part);
+            done += part, at += part;
+        }
+        return done;
+    }
+
+private:
+    std::string path_;
+    int64_t size_;
+    size_t from_ = 0, have_ = 0;
+    std::vector<uint8_t> piece_;
+};
+
+std::unique_ptr<books::Source> bookFile(const std::string& path) {
+    auto f = std::make_unique<BookFile>(kBooks + path);
+    if (f->size() < 0) return nullptr;
+    return f;
+}
+Reader s_reader(bookFile);  // work task only
+
+// Call with s_mutex held. Others may still be reading the old one, so it is replaced.
+template <class F>
+void changeShelf(F f) {
+    auto s = s_view.shelf ? std::make_shared<books::Shelf>(*s_view.shelf) : std::make_shared<books::Shelf>();
+    f(*s);
+    s->sort();
+    s_view.shelf = s;
+    if (s_saveBooksAt < 0) s_saveBooksAt = nowMs() + kSaveBooksMs;
+}
+
+void saveShelf() {
+    std::lock_guard file(s_shelfFile);
+    std::shared_ptr<const books::Shelf> shelf;
+    {
+        std::lock_guard lock(s_mutex);
+        if (s_saveBooksAt < 0) return;
+        s_saveBooksAt = -1;
+        shelf = s_view.shelf;
+    }
+    if (const std::string s = shelf->pack(); s.empty() || !sd::write(kShelfFile, s)) {
+        ESP_LOGW(TAG, "the list of books wasn't saved");
+        std::lock_guard lock(s_mutex);
+        if (s_saveBooksAt < 0) s_saveBooksAt = nowMs() + kSaveBooksMs;
+    }
+}
+
+void lookForBooks() {
+    change([](work::View& v) { v.lookingForBooks = true; });
+    std::vector<std::pair<std::string, int64_t>> files;
+    const bool ok = sd::tree(kBooks, 4, files);
+    change([&](work::View& v) {
+        v.lookingForBooks = false;
+        if (!ok) return;
+        const auto same = [&] {
+            size_t found = 0, books = 0;
+            for (const auto& [path, bytes] : files) {
+                if (!books::isBook(path)) continue;
+                books++;
+                const auto* e = v.shelf ? v.shelf->find(books::idOf(path)) : nullptr;
+                found += e && e->here && e->bytes == bytes;
+            }
+            return v.shelf && found == books && static_cast<int>(books) == v.shelf->count();
+        };
+        if (!same()) changeShelf([&](books::Shelf& s) { s.adopt(files); });
+        s_details = true;
+    });
+}
+
+// Reads the title and author of one book that is new.
+void nextDetails() {
+    std::shared_ptr<const books::Shelf> shelf;
+    {
+        std::lock_guard lock(s_mutex);
+        shelf = s_view.shelf;
+    }
+    static int64_t s_shown;
+    for (const auto& e : shelf->list) {
+        if (!e.here || e.known) continue;
+        std::string title, author, error;
+        const auto f = bookFile(e.path);
+        if (f) error = books::details(*f, e.path, title, author);
+        std::lock_guard lock(s_mutex);
+        changeShelf([&](books::Shelf& s) {
+            books::Entry* x = s.find(e.id);
+            if (!x) return;
+            x->known = true, x->error = f ? error : "This book can't be read.";
+            if (!title.empty()) x->title = title;
+            x->author = author;
+        });
+        if (nowMs() - s_shown > 2000) s_shown = nowMs(), post(Msg::Changed);  // the screen is slow
+        return;
+    }
+    {
+        std::lock_guard lock(s_mutex);
+        s_details = false;
+    }
+    post(Msg::Changed);
+}
+
+void openBook() {
+    App::BookRequest r;
+    std::string path;
+    int size;
+    {
+        std::lock_guard lock(s_mutex);
+        r = s_wanted, size = s_wantedSize;
+        if (r.number == s_view.reading.request) return;  // several were asked for, and the last is answered already
+        if (const auto* e = s_view.shelf ? s_view.shelf->find(r.id) : nullptr) path = e->path;
+    }
+    const int64_t start = nowMs();
+    Reading answer;
+    if (path.empty()) answer.request = r.number, answer.error = "This book isn't on the SD card any more.";
+    else answer = s_reader.open(r, path, size);
+    ESP_LOGI(TAG, "book: %d ms, section %d of %u, %d pages, %u KB external free", static_cast<int>(nowMs() - start), answer.part ? answer.part->section + 1 : 0,
+             answer.book ? static_cast<unsigned>(answer.book->sections.size()) : 0, answer.part ? answer.part->count() : 0,
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    change([&](work::View& v) { v.reading = answer; });
+}
+
+// Whatever can wait until nothing else is asked for. Returns how long to sleep, or 0 if there is more to do.
+int64_t inBetween() {
+    if (s_reader.ahead()) return s_reader.prepare(), 0;
+    bool details;
+    int64_t save;
+    {
+        std::lock_guard lock(s_mutex);
+        details = s_details && s_view.shelf, save = s_saveBooksAt;
+    }
+    if (details) return nextDetails(), 0;
+    if (save >= 0 && nowMs() >= save) return saveShelf(), 0;
+    return save >= 0 ? std::max<int64_t>(20, save - nowMs()) : 60 * 1000;
+}
+
 void load() {
     auto library = std::make_shared<notes::Library>();
-    std::string s, base, edits;
+    std::string s, base, edits, list;
     if (sd::read(std::string(kFolder) + notes::kIndexFile, s)) notes::Library::unpack(s, *library);
     sd::read(std::string(kFolder) + kTodoFile, base);
     sd::read(std::string(kFolder) + kEditsFile, edits);
+    auto shelf = std::make_shared<books::Shelf>();
+    // A damaged list is put aside, not overwritten: it holds the places in the books.
+    if (sd::read(kShelfFile, list) && !books::Shelf::unpack(list, *shelf)) sd::write(std::string(kShelfFile) + ".damaged", list);
     const NotesSettings settings = settings::notes();
     const std::string key = settings::geminiKey(), model = settings::geminiModel();
     change([&](work::View& v) {
@@ -365,6 +526,7 @@ void load() {
         s_todo.base = base;
         s_todo.unpackEdits(edits);
         v.library = library;
+        v.shelf = shelf;
         v.sync.state = settings.complete() ? Sync::Idle : Sync::NotSetUp;
         showTodos();
     });
@@ -437,8 +599,13 @@ void workTask(void*) {
     sd::mount();
     load();
     Item i;
+    int64_t wait = 0;
     while (true) {
-        if (xQueueReceive(s_queue, &i, portMAX_DELAY) != pdTRUE) continue;
+        if (xQueueReceive(s_queue, &i, pdMS_TO_TICKS(wait)) != pdTRUE) {
+            wait = inBetween();
+            continue;
+        }
+        wait = 0;
         switch (i.job) {
             case Job::Open: openNote(i.id, i.size); break;
             case Job::SaveEdits: saveTodos(false); break;
@@ -464,6 +631,8 @@ void workTask(void*) {
                 if (i.size) plan(0);
                 break;
             case Job::Removed: voicebox::forget(i.id); break;
+            case Job::ListBooks: lookForBooks(); break;
+            case Job::OpenBook: openBook(); break;
         }
     }
 }
@@ -514,3 +683,27 @@ void work::saveTextSize(int size) { add(Job::TextSize, size); }
 void work::saveBeeps(bool on) { add(Job::Beeps, on); }
 void work::recordingsChanged(bool send) { add(Job::Recordings, send); }
 void work::recordingRemoved(int64_t id) { add(Job::Removed, 0, id); }
+
+void work::listBooks() { add(Job::ListBooks); }
+void work::openBook(const App::BookRequest& r, int textSize) {
+    {
+        std::lock_guard lock(s_mutex);
+        s_wanted = r, s_wantedSize = textSize;
+    }
+    add(Job::OpenBook);
+}
+void work::bookMoved(const App::BookPlace& p) {
+    const int64_t now = time(nullptr);
+    {
+        std::lock_guard lock(s_mutex);
+        if (!s_view.shelf || !s_view.shelf->find(p.id)) return;
+        changeShelf([&](books::Shelf& s) {
+            const int64_t last = s.list[0].opened;
+            books::Entry* e = s.find(p.id);
+            e->section = p.section, e->offset = p.offset, e->percent = p.percent;
+            e->opened = std::max(now, last);  // stays the first in the list even if the clock was wrong
+            if (s.list[0].id != p.id && e->opened == last) e->opened++;
+        });
+    }
+}
+void work::saveBooks() { saveShelf(); }

@@ -119,6 +119,9 @@ struct View {  // what the screens show; copied quickly
     int sdTotalMb = 0, sdFreeMb = 0;
     bool gemini = false;
     int syncs = 0;  // finished since it was switched on
+    std::shared_ptr<const books::Shelf> shelf;
+    bool lookingForBooks = false;
+    Reading reading;
 };
 void init();
 View view();
@@ -134,6 +137,10 @@ void saveTextSize(int size);
 void saveBeeps(bool on);
 void recordingsChanged(bool send);       // saves the list, and perhaps sends what is waiting
 void recordingRemoved(int64_t id);
+void listBooks();                            // looks at what is on the card now
+void openBook(const App::BookRequest& r, int textSize);  // the answer is in view().reading
+void bookMoved(const App::BookPlace& p);     // remembered at once, saved a little later
+void saveBooks();                            // waits for the card; before sleep or power off
 }  // namespace work
 
 // Presses buttons by itself; see NavTest.

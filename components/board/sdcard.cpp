@@ -54,6 +54,7 @@ bool sd::mount() {
     mkdir("/sd/inkpad/logs", 0775);
     mkdir("/sd/inkpad/notes", 0775);
     mkdir("/sd/inkpad/recordings", 0775);
+    mkdir("/sd/books", 0775);
     s_mounted = true;
     return true;
 }
@@ -149,6 +150,32 @@ bool sd::list(const std::string& folder, std::vector<std::pair<std::string, int6
         if (e->d_type != DT_DIR && stat((folder + "/" + e->d_name).c_str(), &st) == 0) files.push_back({e->d_name, st.st_size});
     }
     closedir(d);
+    return true;
+}
+
+static void walk(const std::string& folder, const std::string& below, int depth, std::vector<std::pair<std::string, int64_t>>& files) {
+    DIR* d = opendir((folder + "/" + below).c_str());
+    if (!d) return;
+    std::vector<std::string> folders;
+    while (const dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.' || files.size() >= 3000) continue;
+        const std::string path = below + e->d_name;
+        struct stat st;
+        if (e->d_type == DT_DIR) folders.push_back(path + "/");
+        else if (stat((folder + "/" + path).c_str(), &st) == 0) files.push_back({path, st.st_size});
+    }
+    closedir(d);
+    if (depth > 1)
+        for (const auto& f : folders) walk(folder, f, depth - 1, files);
+}
+
+bool sd::tree(const std::string& folder, int depth, std::vector<std::pair<std::string, int64_t>>& files) {
+    Lock lock(s_mutex);
+    files.clear();
+    DIR* d = mount() ? opendir(folder.c_str()) : nullptr;
+    if (!d) return false;
+    closedir(d);
+    walk(folder, "", depth, files);
     return true;
 }
 

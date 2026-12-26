@@ -45,7 +45,7 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
    Free internal memory fell from 197 KB to 10 KB meanwhile; fixed, now never below 149 KB. Open: code 502 after a pause. See muse.md.)
 3. Notes and todos (works on the device with the user's server, 2026-12-26. The hour-long screen test hasn't been run. See notes.md.)
 4. Voice notes (0.4.0, works on the device: recording, playback, Gemini, saving to Inbox, 2026-12-26. See voice.md.)
-5. Books
+5. Books (0.5.0, tested on the Mac 2026-12-26, not yet on the device. See books.md.)
 6. Full Muse chat
 
 Step 1 passes after 3 hours of repeated screen, SD card, Wi-Fi and sleep tests with no crashes

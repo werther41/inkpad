@@ -6,6 +6,7 @@
 #include <random>
 #include "cJSON.h"
 #include "check.h"
+#include "core/reader.h"
 #include "core/app.h"
 #include "core/text.h"
 #include "notes/server.h"
@@ -13,6 +14,9 @@
 #include "voice/wav.h"
 
 using namespace notes;
+
+std::string sampleEpub();
+std::unique_ptr<books::Source> memorySource(const std::string& s);
 
 namespace {
 void testText() {
@@ -356,11 +360,13 @@ void testLayout() {
         const auto d = layoutNote(3, "P/A long title that needs several lines to be shown in full.md", "Changed today", s, size);
         CHECK(d->id == 3 && d->folder == "P" && d->pages.size() > 20);
         size_t marks = 0;
-        for (const auto& p : d->pages) {
-            CHECK(!p.empty());
+        for (int p = 0; p < d->count(); p++) {
+            const uint32_t end = p + 1 < d->count() ? d->pages[p + 1] : d->lines.size();
+            CHECK(end > d->pages[p]);
             int last = 0;
-            for (const auto& l : p) {
-                CHECK(l.y > last && l.y < kHeight - 50 && l.x + textWidth(l.text, *l.font) <= kWidth - 20);
+            for (uint32_t i = d->pages[p]; i < end; i++) {
+                const DocLine& l = d->lines[i];
+                CHECK(l.y > last && l.y < kHeight - 50 && l.x + textWidth(std::string(d->line(l)), *l.font) <= kWidth - 20);
                 last = l.y;
                 marks += l.mark != DocLine::None;
             }
@@ -372,14 +378,37 @@ void testLayout() {
 }  // namespace
 
 // Presses random buttons for a long time, with the content changing underneath, and draws every screen.
+static int64_t i64(int v) { return v; }
 static void testRandomButtons(int seed) {
     std::mt19937 rng(seed);
     App a;
     Model m;
     std::vector<uint8_t> frame(kFrameBytes);
-    int seen[24] = {}, opened = 0, ticked = 0, kept = 0, deleted = 0;
+    int seen[32] = {}, opened = 0, ticked = 0, kept = 0, deleted = 0, read = 0, moved = 0;
+    const std::string epub = sampleEpub();
+    Reader reader([&](const std::string& path) -> std::unique_ptr<books::Source> {
+        if (path == "gone.epub") return nullptr;
+        return memorySource(path == "bad.epub" ? "nonsense" : path == "text.md" ? "# T\n## A\n" + std::string(9000, 'x') + "\n## B\nend" : epub);
+    });
+    std::vector<App::BookRequest> requests;
+    const auto follow = [&](Action act) {
+        if (act == Action::OpenBook) {
+            read++;
+            CHECK(m.shelf && a.bookRequest().id);
+            requests.push_back(a.bookRequest());
+        }
+        if (act == Action::BookMoved) {
+            moved++;
+            const auto p = a.bookPlace();
+            CHECK(p.id && p.section >= 0 && p.percent >= 0 && p.percent <= 100 && p.offset != kEnd);
+            auto s = std::make_shared<books::Shelf>(*m.shelf);
+            if (auto* e = s->find(p.id)) e->section = p.section, e->offset = p.offset, e->percent = p.percent, e->opened = i64(moved);
+            s->sort();
+            m.shelf = s;
+        }
+    };
     TodoFile todo;
-    for (int i = 0; i < 20000; i++) {
+    for (int i = 0; i < 32000; i++) {
         if (rng() % 40 == 0) {
             auto l = std::make_shared<Library>();
             for (int n = rng() % 60; n > 0; n--)
@@ -420,13 +449,32 @@ static void testRandomButtons(int seed) {
             m.transcribing = rng() % 3 ? 0 : 1000;
             m.playing = rng() % 5 ? 0 : 1000;
         }
+        if (rng() % 60 == 0 || !m.shelf) {
+            auto s = m.shelf ? std::make_shared<books::Shelf>(*m.shelf) : std::make_shared<books::Shelf>();
+            std::vector<std::pair<std::string, int64_t>> files;
+            for (const char* n : {"a.epub", "b.epub", "text.md", "bad.epub", "gone.epub", "c.epub", "d.epub", "e.epub", "f.epub", "g.epub"})
+                if (rng() % 4) files.push_back({n, 5});
+            s->adopt(files);
+            m.shelf = s;
+            m.lookingForBooks = rng() % 2;
+        }
+        if (!requests.empty() && rng() % 3) {  // the answers come later, one by one
+            const auto r = requests.front();
+            requests.erase(requests.begin());
+            const auto* e = m.shelf->find(r.id);
+            m.reading = reader.open(r, e ? e->path : "gone.epub", m.textSize);
+            if (rng() % 2) reader.prepare();
+        }
         m.up += rng() % 4000;
         if (m.rec.busy() && rng() % 3 == 0) m.rec.phase = rng() % 4 ? RecorderState::Done : RecorderState::Failed, m.rec.id = 1000;
         const Screen was = a.screen();
-        if (a.tick(m) == Action::KeepRecording) CHECK(was == Screen::Recorded && a.kind() == voice::Kind::Note && a.recordingId() == 1000);
+        const Action ticked1 = a.tick(m);
+        follow(ticked1);
+        if (ticked1 == Action::KeepRecording) CHECK(was == Screen::Recorded && a.kind() == voice::Kind::Note && a.recordingId() == 1000);
         m.todos = rng() % 200 ? std::make_shared<std::vector<Todo>>(parseTodos(todo.shown())) : nullptr;
         const ButtonEvent e = {static_cast<Button>(rng() % 5), rng() % 4 ? Press::Tap : Press::Hold};
         const Action act = a.onButton(e, m);
+        follow(act);
         if (act == Action::StartRecording) {
             CHECK(!m.rec.busy());
             m.rec.phase = RecorderState::Starting;
@@ -453,8 +501,10 @@ static void testRandomButtons(int seed) {
             const Place p = a.place();
             App woke;
             woke.restore(p);
-            if (a.screen() < Screen::Recording) CHECK(woke.screen() == a.screen());
+            if (a.screen() < Screen::Recording && a.screen() != Screen::BookMenu && a.screen() != Screen::Contents && a.screen() != Screen::TextSizes) CHECK(woke.screen() == a.screen());
             a = woke;
+            m.reading = {};
+            requests.clear();
         }
         seen[static_cast<int>(a.screen())]++;
         if (i % 4 == 0) {
@@ -463,7 +513,8 @@ static void testRandomButtons(int seed) {
         }
     }
     for (int s = 0; s <= static_cast<int>(Screen::PowerMenu); s++) CHECK(seen[s] > 10);
-    CHECK(opened > 50 && ticked > 50 && kept > 10 && deleted > 10);
+    printf("random buttons: %d notes opened, %d ticked, %d kept, %d deleted, %d books opened, %d pages turned\n", opened, ticked, kept, deleted, read, moved);
+    CHECK(opened > 50 && ticked > 50 && kept > 10 && deleted > 10 && read > 100 && moved > 100);
     // From anywhere, holding the middle button leads home.
     m.rec.phase = RecorderState::Off, m.portal = Portal::Off, m.soak.running = false, m.muse.phase = MusePhase::Ready;
     a.tick(m);

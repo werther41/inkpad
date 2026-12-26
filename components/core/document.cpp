@@ -4,15 +4,15 @@
 #include "notes/library.h"
 
 namespace {
-constexpr int M = 24, kTop = 86, kBottom = kHeight - 62, kMaxPages = 2000;
+constexpr int M = 24, kBottom = kHeight - 62, kNoteTop = 64, kBookTop = 52, kMaxPages = 6000;
 int stepOf(const Font& f) { return (f.ascent + f.descent) * 21 / 20; }
 const Font* const kHeadFonts[kTextSizes] = {&fonts::b26, &fonts::b30, &fonts::b34, &fonts::b42};
 
 class Layout {
 public:
-    explicit Layout(Document& d) : d_(d) { d_.pages.emplace_back(); }
+    Layout(Document& d, int size, int top) : d_(d), size_(size), top_(top), y_(top) { d_.pages.push_back(0); }
     void gap(int px) {
-        if (!d_.pages.back().empty()) y_ += px;
+        if (!empty()) y_ += px;
     }
     // Keeps `together` pixels on one page, so a heading isn't left alone at the bottom.
     void add(const std::string& text, const Font& f, int indent = 0, DocLine::Mark mark = DocLine::None, bool quote = false, int together = 0) {
@@ -21,15 +21,7 @@ public:
         for (const auto& l : wrapText(text, f, kWidth - M - x)) {
             if (y_ + step > kBottom) page();
             if (full_) return;
-            DocLine line;
-            line.x = static_cast<int16_t>(x);
-            line.y = static_cast<int16_t>(y_ + step / 2);
-            line.font = &f;
-            line.text = l;
-            line.mark = mark;
-            line.quote = quote;
-            line.step = static_cast<int16_t>(step);
-            d_.pages.back().push_back(std::move(line));
+            push(x, y_ + step / 2, f, l, step, mark, quote);
             mark = DocLine::None;
             y_ += step;
         }
@@ -37,47 +29,78 @@ public:
     void rule() {
         if (y_ + 24 > kBottom) page();
         if (full_) return;
-        DocLine line;
-        line.x = M;
-        line.y = static_cast<int16_t>(y_ + 12);
-        line.font = &fonts::r26;
-        line.mark = DocLine::Rule;
-        d_.pages.back().push_back(line);
+        push(M, y_ + 12, fonts::r26, "", 24, DocLine::Rule, false);
         y_ += 24;
     }
+    void block(const Block& b) {
+        const Font &body = *kBodyFonts[size_], &head = *kHeadFonts[size_];
+        const int half = stepOf(body) / 2, mark = body.ascent + 10, quote = b.quote ? 22 : 0;
+        switch (b.kind) {
+            case Block::Text: add(b.text, body, quote, DocLine::None, b.quote); break;
+            case Block::Heading:
+                gap(half / 2);
+                add(b.text, b.level <= 2 ? head : *(size_ ? kHeadFonts[size_ - 1] : &fonts::b24), quote, DocLine::None, b.quote, stepOf(body));
+                break;
+            case Block::Item:
+                add(b.text, body, quote + b.level * 24 + (b.mark == Block::None ? 0 : b.mark == Block::Bullet ? 28 : mark + 6), static_cast<DocLine::Mark>(b.mark), b.quote);
+                break;
+            case Block::More: add(b.text, body, quote + b.level * 24 + 28, DocLine::None, b.quote); break;
+            case Block::Code: add(b.text, fonts::r26, quote + 12, DocLine::None, b.quote); break;
+            case Block::Row: add(b.text, body, quote, DocLine::None, b.quote); break;
+            case Block::Rule: rule(); break;
+        }
+        gap(b.after % Block::Half * 4 + b.after / Block::Half * half);
+    }
     bool full() const { return full_; }
+    void finish(const char* cut) {
+        if (full_) {
+            d_.lines.resize(d_.pages.back());
+            push(M, top_ + 22, fonts::r26, cut, stepOf(fonts::r26), DocLine::None, false);
+        }
+        if (d_.pages.size() > 1 && empty()) d_.pages.pop_back();
+        d_.text.shrink_to_fit();
+        d_.lines.shrink_to_fit();
+    }
 
 private:
+    bool empty() const { return d_.pages.back() == d_.lines.size(); }
+    void push(int x, int y, const Font& f, const std::string& text, int step, DocLine::Mark mark, bool quote) {
+        d_.lines.push_back({static_cast<int16_t>(x), static_cast<int16_t>(y), &f, static_cast<uint32_t>(d_.text.size()), static_cast<uint16_t>(text.size()),
+                            static_cast<int16_t>(step), mark, quote});
+        d_.text += text;
+        d_.text += ' ';
+    }
     void page() {
-        if (d_.pages.back().empty()) return;
-        if (static_cast<int>(d_.pages.size()) >= kMaxPages) {
+        if (empty()) return;
+        if (d_.count() >= kMaxPages) {
             full_ = true;
             return;
         }
-        d_.pages.emplace_back();
-        y_ = kTop - 22;
+        d_.pages.push_back(static_cast<uint32_t>(d_.lines.size()));
+        y_ = top_;
     }
     Document& d_;
-    int y_ = kTop - 22;
+    int size_, top_, y_;
     bool full_ = false;
 };
-
-std::string trimmed(const std::string& s) {
-    const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
-    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
-}
-bool isRule(const std::string& s) {
-    if (s.size() < 3 || (s[0] != '-' && s[0] != '*' && s[0] != '_')) return false;
-    int n = 0;
-    for (char c : s) {
-        if (c != s[0] && c != ' ') return false;
-        n += c == s[0];
-    }
-    return n >= 3;
-}
 }  // namespace
 
 const Font* const kBodyFonts[kTextSizes] = {&fonts::r26, &fonts::r30, &fonts::r34, &fonts::r38};
+
+uint32_t Document::start(int page) const {
+    if (page <= 0) return 0;  // so that the place 0 is always on the first page
+    return page < count() && pages[page] < lines.size() ? lines[pages[page]].start : static_cast<uint32_t>(text.size());
+}
+uint32_t Document::end(int page) const { return page + 1 < count() ? start(page + 1) : static_cast<uint32_t>(text.size()); }
+int Document::pageAt(uint32_t offset) const {
+    int low = 0, high = count() - 1;
+    while (low < high) {
+        const int mid = (low + high + 1) / 2;
+        if (start(mid) <= offset) low = mid;
+        else high = mid - 1;
+    }
+    return low;
+}
 
 std::shared_ptr<const Document> layoutNote(int64_t id, const std::string& path, const std::string& changed, const std::string& s, int size) {
     auto d = std::make_shared<Document>();
@@ -86,124 +109,43 @@ std::shared_ptr<const Document> layoutNote(int64_t id, const std::string& path, 
     d->size = size;
     d->title = notes::titleOf(path);
     d->folder = notes::folderOf(path);
-    const Font &body = *kBodyFonts[size], &head = *kHeadFonts[size];
-    const int half = stepOf(body) / 2, mark = body.ascent + 10;
-    Layout out(*d);
+    Layout out(*d, size, kNoteTop);
     out.add(d->title, fonts::b42);
     if (!changed.empty()) out.add(changed, fonts::r22);
     out.gap(12);
-
-    std::string para;
-    bool code = false, quoted = false;
-    const auto flush = [&] {
-        if (para.empty()) return;
-        out.add(notes::plain(para), body, quoted ? 22 : 0, DocLine::None, quoted);
-        out.gap(half);
-        para.clear();
-    };
-    bool inList = false;
-    for (size_t from = notes::bodyStart(s); from < s.size() && !out.full();) {
-        size_t end = s.find('\n', from);
-        if (end == std::string::npos) end = s.size();
-        const std::string raw = s.substr(from, end - from), l = trimmed(raw);
-        from = end + 1;
-        if (l.compare(0, 3, "```") == 0 || l.compare(0, 3, "~~~") == 0) {
-            flush();
-            code = !code;
-            if (!code) out.gap(half);
-            continue;
-        }
-        if (code) {
-            out.add(l.empty() ? " " : raw, fonts::r26, 12);
-            continue;
-        }
-        if (l.empty()) {
-            flush();
-            if (inList) out.gap(half);
-            inList = false;
-            continue;
-        }
-        if (l[0] == '#') {
-            const size_t t = l.find_first_not_of('#');
-            if (t != std::string::npos && t <= 6 && l[t] == ' ') {
-                flush();
-                out.gap(half / 2);
-                const Font& f = t <= 2 ? head : *(size ? kHeadFonts[size - 1] : &fonts::b24);
-                out.add(notes::plain(trimmed(l.substr(t))), f, 0, DocLine::None, false, stepOf(body));
-                out.gap(4);
-                inList = false;
-                continue;
-            }
-        }
-        if (isRule(l)) {
-            flush();
-            out.rule();
-            continue;
-        }
-        if (l[0] == '|') {  // a table: one line per row
-            flush();
-            std::string row = l.substr(1);
-            if (!row.empty() && row.back() == '|') row.pop_back();
-            if (row.find_first_not_of(" -:|") == std::string::npos) continue;
-            std::string shown;
-            for (char c : notes::plain(row)) shown += c == '|' ? "·" : std::string(1, c);
-            out.add(trimmed(shown), body);
-            continue;
-        }
-        const bool quote = l[0] == '>';
-        if (quote != quoted) flush();
-        quoted = quote;
-        if (quote) {
-            const std::string q = trimmed(l.substr(1));
-            if (q.empty()) flush();
-            else para += (para.empty() ? "" : " ") + q;
-            continue;
-        }
-        // Lists
-        size_t t = 0;
-        std::string number;
-        if (l.size() > 1 && (l[0] == '-' || l[0] == '*' || l[0] == '+') && (l[1] == ' ' || l[1] == '\t')) t = 2;
-        else {
-            size_t n = 0;
-            while (n < l.size() && n < 9 && isdigit(static_cast<unsigned char>(l[n]))) n++;
-            if (n && n + 1 < l.size() && (l[n] == '.' || l[n] == ')') && l[n + 1] == ' ') {
-                number = l.substr(0, n + 1) + " ";
-                t = n + 2;
-            }
-        }
-        if (t) {
-            flush();
-            int depth = 0;
-            for (char c : raw) {
-                if (c == '\t') depth += 4;
-                else if (c == ' ') depth++;
-                else break;
-            }
-            depth = std::min(depth / 2, 4);
-            std::string item = trimmed(l.substr(t));
-            DocLine::Mark m = number.empty() ? DocLine::Bullet : DocLine::None;
-            if (item.size() >= 3 && item[0] == '[' && item[2] == ']' && (item.size() == 3 || item[3] == ' ')) {
-                m = item[1] == ' ' ? DocLine::Open : DocLine::Done;
-                item = trimmed(item.substr(3));
-                number.clear();
-            }
-            out.add(number + notes::plain(item), body, depth * 24 + (m == DocLine::None ? 0 : m == DocLine::Bullet ? 28 : mark + 6), m);
-            out.gap(4);
-            inList = true;
-            continue;
-        }
-        if (inList && (raw[0] == ' ' || raw[0] == '\t')) {  // more of the item above
-            out.add(notes::plain(l), body, 28);
-            continue;
-        }
-        inList = false;
-        para += (para.empty() ? "" : " ") + l;
-        if (raw.size() > 1 && raw[raw.size() - 1] == ' ' && raw[raw.size() - 2] == ' ') para += "\n";
-        if (para.size() > 16 * 1024) flush();
+    for (const auto& b : markdownBlocks(s).list) {
+        if (out.full()) break;
+        out.block(b);
     }
-    flush();
-    if (out.full()) d->pages.back().clear(), d->pages.back().push_back({M, kTop, &fonts::r26, "This note is too long to show the rest."});
-    if (d->pages.size() > 1 && d->pages.back().empty()) d->pages.pop_back();
+    out.finish("This note is too long to show the rest.");
+    return d;
+}
+
+std::shared_ptr<const BookPart> layoutBook(int64_t id, int section, const Blocks& blocks, const std::vector<std::pair<int, std::string>>& chapters, int size) {
+    auto d = std::make_shared<BookPart>();
+    size = std::clamp(size, 0, kTextSizes - 1);
+    d->id = id;
+    d->size = size;
+    d->section = section;
+    Layout out(*d, size, kBookTop);
+    std::vector<uint32_t> at;  // where each block begins
+    for (const auto& b : blocks.list) {
+        if (out.full()) break;
+        at.push_back(static_cast<uint32_t>(d->text.size()));
+        out.block(b);
+    }
+    out.finish("This chapter is too long to show the rest.");
+    for (const auto& [chapter, anchor] : chapters) {
+        uint32_t place = 0;
+        if (!anchor.empty())
+            for (const auto& [name, block] : blocks.anchors)
+                if (name == anchor) {
+                    place = block < at.size() ? at[block] : at.empty() ? 0 : at.back();
+                    break;
+                }
+        d->chapters.push_back({chapter, place});
+    }
+    std::stable_sort(d->chapters.begin(), d->chapters.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
     return d;
 }
 
@@ -216,8 +158,11 @@ void checkbox(Canvas& c, int x, int y, int side, bool done, bool black) {
     c.line(x + side * 2 / 5 + 1, y + side / 4, x + side - side / 5 - 1, y - side / 4, 3, black);
 }
 
-void drawPage(Canvas& c, const std::vector<DocLine>& page) {
-    for (const auto& l : page) {
+void drawPage(Canvas& c, const Document& d, int page) {
+    if (page < 0 || page >= d.count()) return;
+    const uint32_t end = page + 1 < d.count() ? d.pages[page + 1] : static_cast<uint32_t>(d.lines.size());
+    for (uint32_t i = d.pages[page]; i < end; i++) {
+        const DocLine& l = d.lines[i];
         const int side = l.font->ascent + 2;
         switch (l.mark) {
             case DocLine::Bullet: c.fill(l.x - 20, l.y - 3, 8, 8); break;
@@ -227,6 +172,6 @@ void drawPage(Canvas& c, const std::vector<DocLine>& page) {
             case DocLine::None: break;
         }
         if (l.quote) c.fill(M, l.y - l.step / 2, 6, l.step);
-        c.text(l.x, l.y, l.text, *l.font);
+        c.text(l.x, l.y, std::string(d.line(l)), *l.font);
     }
 }

@@ -12,9 +12,9 @@ struct HomeRow {
     const char* name;
     Screen screen;
 };
-constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Recordings", Screen::Recordings}, {"Muse", Screen::Muse}, {"Setup", Screen::Setup}};
+constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Recordings", Screen::Recordings}, {"Books", Screen::Books}, {"Muse", Screen::Muse}, {"Setup", Screen::Setup}};
 constexpr HomeRow kTools[] = {{"Stability test", Screen::Soak}, {"Screen test", Screen::NavTest}, {"Device check", Screen::Check}};
-constexpr int kHomeRows = 5, kToolRows = 3, kSetupRows = 5, kRecent = 4;
+constexpr int kHomeRows = 6, kToolRows = 3, kSetupRows = 5, kRecent = 4, kBookRows = 4;
 constexpr int64_t kChooseMs = 30 * 1000;
 enum Row { OpenNoteRow, PlayRow, KindRow, TryRow, DeleteRow };
 
@@ -194,6 +194,15 @@ void drawEmpty(Canvas& c, int y, const Model& m, const char* none) {
     if (m.sync.state == Sync::Failed) paragraph(c, y + 12, m.sync.error, fonts::b26);
 }
 
+// "Walden, 34%": the book read last
+std::string lastBook(const Model& m) {
+    if (!m.shelf || m.shelf->list.empty()) return "";
+    const auto& e = m.shelf->list[0];
+    if (!e.here || !e.opened) return "";
+    const std::string percent = ", " + num(e.percent) + "%";
+    return ellipsize(e.title.substr(0, e.title.find_first_of(":;,(")), fonts::r24, 270 - textWidth(percent, fonts::r24)) + percent;
+}
+
 void drawHome(Canvas& c, const Model& m, int sel) {
     c.text(M, 86, m.shortDate.empty() ? "inkpad" : m.shortDate, m.shortDate.empty() ? fonts::b42 : fonts::b34);
     int open = 0;
@@ -209,14 +218,15 @@ void drawHome(Canvas& c, const Model& m, int sel) {
     if (open) c.text(M, 134, "Next up", fonts::b24);
     else if (m.sync.state == Sync::NotSetUp || !m.todos || !m.library) drawEmpty(c, 146, m, "");
     else c.text(M, 178, "No open todos", fonts::r30);
-    c.fill(M, 312, kWidth - 2 * M, 2);
-    y = 358;
+    c.fill(M, 308, kWidth - 2 * M, 2);
+    y = 346;
     const int total = m.library ? static_cast<int>(m.library->notes.size()) : 0;
     const std::string right[] = {open ? num(open) + " open" : "", total ? num(total) + (total == 1 ? " note" : " notes") : "",
-                                 m.recordings && m.recordings->waiting() ? num(m.recordings->waiting()) + " waiting" : "", "",
+                                 m.recordings && m.recordings->waiting() ? num(m.recordings->waiting()) + " waiting" : "",
+                                 lastBook(m), "",
                                  m.crashReports ? num(m.crashReports) + (m.crashReports == 1 ? " crash report" : " crash reports") : ""};
-    for (int i = 0; i < kHomeRows; i++, y += 66) menuRow(c, y, kHome[i].name, right[i], i == sel);
-    if (!m.sync.notice.empty()) paragraph(c, 676, m.sync.notice, fonts::r24, 32);
+    for (int i = 0; i < kHomeRows; i++, y += 62) menuRow(c, y, kHome[i].name, right[i], i == sel);
+    if (!m.sync.notice.empty()) paragraph(c, 702, ellipsize(m.sync.notice, fonts::r24, 2 * (kWidth - 2 * M) - 80), fonts::r24, 29);
     hints(c, {"Up/Down: move", "Press: open"});
 }
 
@@ -523,7 +533,7 @@ void drawStandby(Canvas& c, const Model& m) {
 }  // namespace
 
 const char* screenName(Screen s) {
-    static const char* const names[] = {"Home", "Todos", "Notes", "Folder", "Note", "Recordings", "Recording details", "Muse", "Setup", "Tests", "Stability test", "Screen test",
+    static const char* const names[] = {"Home", "Todos", "Notes", "Folder", "Note", "Recordings", "Recording details", "Books", "Reading", "Book menu", "Contents", "Muse", "Setup", "Tests", "Stability test", "Screen test",
                                         "Device check", "Text size", "Recording", "Recording saved", "Power menu", "Standby", "Powered off", "Battery empty"};
     return names[static_cast<int>(s)];
 }
@@ -610,12 +620,182 @@ void App::drawNote(Canvas& c, const Model& m) const {
         hints(c, {"Hold middle button: back"});
         return;
     }
-    const int pages = static_cast<int>(m.doc->pages.size()), page = std::clamp(page_, 0, pages - 1);
+    const int pages = m.doc->count(), page = std::clamp(page_, 0, pages - 1);
     const int w = c.text(kRight, 24, "Page " + num(page + 1) + " of " + num(pages), fonts::r22, Align::Right);
     c.text(M, 24, ellipsize(folderName(m.doc->folder), fonts::r22, kWidth - 2 * M - w - 20), fonts::r22);
     c.fill(0, 46, kWidth, 2);
-    drawPage(c, m.doc->pages[page]);
+    drawPage(c, *m.doc, page);
     hints(c, {"Up/Down: page", "Hold: back"});
+}
+
+// ---- Books ----
+
+// The books that are on the card come first in the list.
+int App::shelfIndex(const Model& m) const {
+    const int count = m.shelf ? m.shelf->count() : 0;
+    if (!count) return -1;
+    if (shelfKey_)
+        for (int i = 0; i < count; i++)
+            if (m.shelf->list[i].id == shelfKey_) return i;
+    return std::clamp(shelfSel_, 0, count - 1);
+}
+
+App::Here App::here(const Model& m) const {
+    const BookPart* p = m.reading.part.get();
+    if (!p || !m.reading.book || p->id != book_) return {nullptr, 0};
+    if (asking_ && m.reading.request == want_.number) return {p, m.reading.offset};
+    return p->section == section_ ? Here{p, offset_} : Here{nullptr, 0};
+}
+
+Action App::ask(int section, uint32_t offset, int chapter) {
+    want_ = {book_, want_.number + 1, section, offset, chapter};
+    asking_ = true;
+    return Action::OpenBook;
+}
+
+// Follows the answer to the last request. Until it is there, the page before stays on the screen.
+void App::adopt(const Model& m) {
+    if (!asking_ || m.reading.request != want_.number) return;
+    asking_ = false;
+    if (!m.reading.part) return;
+    section_ = m.reading.part->section;
+    offset_ = m.reading.offset;
+    moved_ = true;
+    if (screen_ == Screen::Contents && jump_ >= 0) show(Screen::Reading);
+}
+
+namespace {
+struct ChapterPages {
+    int chapter = -1, first = 0, last = 0;
+};
+ChapterPages chapterAt(const books::Book& b, const BookPart& p, int page) {
+    ChapterPages r;
+    r.last = p.count() - 1;
+    for (int i = 0; i < static_cast<int>(b.chapters.size()) && b.chapters[i].section < p.section; i++) r.chapter = i;
+    const uint32_t end = std::max<uint32_t>(p.end(page), 1);
+    for (const auto& [chapter, offset] : p.chapters) {
+        if (offset < end) {
+            r.chapter = chapter;
+            r.first = p.pageAt(offset);
+        } else {
+            r.last = std::max(page, p.pageAt(offset) - 1);
+            break;
+        }
+    }
+    return r;
+}
+int percentAt(const books::Book& b, const BookPart& p, int page) {
+    const int count = static_cast<int>(b.sections.size());
+    if (p.section == count - 1 && page == p.count() - 1) return 100;
+    const uint64_t all = std::max<uint64_t>(1, b.before(count)), size = b.before(p.section + 1) - b.before(p.section);
+    const uint64_t done = b.before(p.section) + size * p.end(page) / std::max<size_t>(1, p.text.size());
+    return static_cast<int>(std::min<uint64_t>(99, done * 100 / all));
+}
+}  // namespace
+
+void App::turn(int step, const Model& m) {
+    const Here h = here(m);
+    if (!h.part || asking_) return;
+    const int page = h.part->pageAt(h.offset) + step;
+    if (page < 0 || page >= h.part->count()) return;
+    offset_ = h.part->start(page);
+    moved_ = true;
+}
+
+void App::drawBooks(Canvas& c, const Model& m) const {
+    const int count = m.shelf ? m.shelf->count() : 0;
+    title(c, "Books", count ? num(count) + (count == 1 ? " book" : " books") : "");
+    if (!count) {
+        if (!m.sdOk) paragraph(c, 146, "No SD card found. Turn inkpad off, insert one, then turn it on.");
+        else if (!m.shelf || m.lookingForBooks) paragraph(c, 146, "Looking for books…");
+        else {
+            const int y = paragraph(c, 146, "No books yet. On your computer, copy EPUB or Markdown files into the folder “books” on the SD card.");
+            paragraph(c, y + 16, "Power inkpad off before you take the card out: hold PWR, then choose Power off.");
+        }
+        hints(c, {"Hold middle button: back"});
+        return;
+    }
+    c.fill(M, 116, kWidth - 2 * M, 1);
+    const int sel = shelfIndex(m);
+    const Range r = screenful(std::vector<int>(count, 82), sel, kHeight - 80 - 126);
+    for (int i = r.begin, y = 154; i < r.end; i++, y += 82) {
+        const auto& e = m.shelf->list[i];
+        const bool on = i == sel;
+        if (on) c.fill(12, y - 26, kWidth - 24, 78);
+        const int w = c.text(kRight - 4, y, !e.opened ? "" : e.percent >= 100 ? "Finished" : num(e.percent) + "%", fonts::r22, Align::Right, !on);
+        c.text(M + 4, y, ellipsize(e.title, fonts::b30, kWidth - 2 * M - w - 24), fonts::b30, Align::Left, !on);
+        const std::string below = !e.error.empty() ? "Can't be opened" : !e.known ? "" : !e.author.empty() ? e.author : notes::folderOf(e.path);
+        c.text(M + 4, y + 34, ellipsize(below, fonts::r22, kWidth - 2 * M - 8), fonts::r22, Align::Left, !on);
+    }
+    more(c, r, count);
+    hints(c, {"Up/Down: move", "Press: read", "Hold: back"});
+}
+
+void App::drawReading(Canvas& c, const Model& m) const {
+    const Here h = here(m);
+    const books::Entry* e = m.shelf ? m.shelf->find(book_) : nullptr;
+    if (failed(m) || !h.part) {
+        const std::string name = e ? e->title : "Book";
+        const Font& f = textWidth(name, fonts::b42) > kWidth - 2 * M ? fonts::b30 : fonts::b42;
+        c.text(M, 86, ellipsize(name, f, kWidth - 2 * M), f);
+        paragraph(c, 146, failed(m) ? m.reading.error : "Opening…");
+        hints(c, {"Hold middle button: back"});
+        return;
+    }
+    const books::Book& b = *m.reading.book;
+    const int page = h.part->pageAt(h.offset);
+    const ChapterPages at = chapterAt(b, *h.part, page);
+    const int room = kWidth - 2 * M - 24;
+    if (at.chapter >= 0) {
+        const std::string chapter = ellipsize(b.chapters[at.chapter].title, fonts::r22, std::max(room / 2, room - textWidth(b.title, fonts::r22)));
+        const int w = c.text(kRight, 28, chapter, fonts::r22, Align::Right);
+        c.text(M, 28, ellipsize(b.title, fonts::r22, room - w), fonts::r22);
+    } else {
+        c.text(M, 28, ellipsize(b.title, fonts::r22, kWidth - 2 * M), fonts::r22);
+    }
+    drawPage(c, *h.part, page);
+    const int percent = percentAt(b, *h.part, page);
+    c.frame(M, 754, kWidth - 2 * M, 5, 1);
+    c.fill(M, 754, (kWidth - 2 * M) * percent / 100, 5);
+    c.text(M, 779, "Page " + num(page - at.first + 1) + " of " + num(at.last - at.first + 1) + (at.chapter >= 0 ? " in chapter" : ""), fonts::r22);
+    c.text(kRight, 779, num(percent) + "%", fonts::r22, Align::Right);
+}
+
+void App::drawBookMenu(Canvas& c, const Model& m) const {
+    const books::Entry* e = m.shelf ? m.shelf->find(book_) : nullptr;
+    const books::Book* b = m.reading.book && m.reading.book->id == book_ ? m.reading.book.get() : nullptr;
+    int y = 86;
+    auto lines = wrapText(b ? b->title : e ? e->title : "Book", fonts::b34, kWidth - 2 * M);
+    if (lines.size() > 3) lines.resize(3), lines[2] = ellipsize(lines[2] + " …", fonts::b34, kWidth - 2 * M);
+    for (const auto& l : lines) c.text(M, y, l, fonts::b34), y += 42;
+    if (b && !b->author.empty()) c.text(M, y, ellipsize(b->author, fonts::r26, kWidth - 2 * M), fonts::r26), y += 36;
+    y += 30;
+    const std::string right[] = {num(percent_) + "%", b && b->chapters.empty() ? "None" : "", kSizeNames[std::clamp(m.textSize, 0, 3)], ""};
+    const char* const names[] = {"Keep reading", "Contents", "Text size", "Close book"};
+    for (int i = 0; i < kBookRows; i++, y += 66) menuRow(c, y, names[i], right[i], i == sel_);
+    hints(c, {"Up/Down: move", "Press: select", "Hold: back"});
+}
+
+void App::drawContents(Canvas& c, const Model& m) const {
+    title(c, "Contents");
+    c.fill(M, 116, kWidth - 2 * M, 1);
+    const books::Book* b = m.reading.book && m.reading.book->id == book_ ? m.reading.book.get() : nullptr;
+    if (!b || b->chapters.empty()) {
+        paragraph(c, 146, b ? "This book has no table of contents." : "Opening…");
+        hints(c, {"Hold middle button: back"});
+        return;
+    }
+    const int count = static_cast<int>(b->chapters.size()), sel = std::clamp(sel_, 0, count - 1);
+    const Range r = screenful(std::vector<int>(count, 52), sel, kHeight - 80 - 122);
+    for (int i = r.begin, y = 122; i < r.end; i++, y += 52) {
+        const auto& ch = b->chapters[i];
+        const bool on = i == sel;
+        const int x = M + 4 + std::min(ch.depth, 3) * 22;
+        if (on) c.fill(12, y, kWidth - 24, 52);
+        c.text(x, y + 26, ellipsize(ch.title, fonts::r30, kRight - 4 - x), fonts::r30, Align::Left, !on);
+    }
+    more(c, r, count);
+    hints(c, {"Up/Down: move", "Press: open", "Hold: back"});
 }
 
 static std::string clockText(int s) {
@@ -809,18 +989,21 @@ void App::show(Screen s) {
     screen_ = s;
     message_.clear();
     todoKey_.clear();
-    sel_ = s == Screen::Home ? homeSel_ : s == Screen::Setup ? setupSel_ : s == Screen::Tools ? toolsSel_ : s == Screen::Notes ? listSel_ : s == Screen::Folder ? folderSel_ : s == Screen::Recordings ? recSel_ : 0;
+    sel_ = s == Screen::Home ? homeSel_ : s == Screen::Setup ? setupSel_ : s == Screen::Tools ? toolsSel_ : s == Screen::Notes ? listSel_ : s == Screen::Folder ? folderSel_ : s == Screen::Recordings ? recSel_ : s == Screen::Books ? shelfSel_ : 0;
     sure_ = false;
+    jump_ = -1;
 }
 
 Place App::place() const {
     Place p;
     const auto shown = [&](Screen x) { return x == Screen::Recording || x == Screen::Recorded ? recFrom_ : x; };
-    const Screen s = shown(screen_ == Screen::PowerMenu ? before_ : screen_);
+    Screen s = shown(screen_ == Screen::PowerMenu ? before_ : screen_);
+    if (s == Screen::BookMenu || s == Screen::Contents || (s == Screen::TextSizes && sizeFrom_ == Screen::Reading)) s = Screen::Reading;
     p.screen = static_cast<uint8_t>(s);
     p.from = static_cast<uint8_t>(from_);
     p.home = homeSel_, p.setup = setupSel_, p.tools = toolsSel_, p.list = listSel_, p.folderSel = folderSel_, p.page = page_;
     p.note = note_, p.recording = recording_;
+    p.book = book_, p.section = section_, p.offset = offset_;
     if (folder_.size() < sizeof p.folder) std::copy(folder_.begin(), folder_.end(), p.folder);
     else if (s == Screen::Folder || (s == Screen::Note && from_ == Screen::Folder)) p.screen = static_cast<uint8_t>(Screen::Notes);
     return p;
@@ -828,7 +1011,7 @@ Place App::place() const {
 
 void App::restore(const Place& p) {
     const Screen s = static_cast<Screen>(p.screen), from = static_cast<Screen>(p.from);
-    if (s > Screen::TextSizes || (from != Screen::Notes && from != Screen::Folder && from != Screen::OneRecording) || p.page < 0) return;
+    if (s > Screen::TextSizes || (from != Screen::Notes && from != Screen::Folder && from != Screen::OneRecording) || p.page < 0 || p.section < 0) return;
     const auto row = [](int v, int count) { return v >= 0 && v < count ? v : 0; };
     homeSel_ = row(p.home, kHomeRows);
     setupSel_ = row(p.setup, kSetupRows);
@@ -838,7 +1021,8 @@ void App::restore(const Place& p) {
     folder_.assign(p.folder, std::find(p.folder, p.folder + sizeof p.folder, '\0'));
     from_ = from;
     note_ = p.note, recording_ = p.recording;
-    show(s);
+    book_ = p.book, section_ = p.section, offset_ = p.offset;  // tick() opens it
+    show(s == Screen::Reading && !book_ ? Screen::Books : s == Screen::BookMenu || s == Screen::Contents ? Screen::Reading : s);
     page_ = p.page;
 }
 
@@ -846,7 +1030,7 @@ uint32_t App::idleLimitMs(const Model& m) const {
     if (m.soak.running || m.nav.running || m.rec.busy() || m.playing) return 0;
     if (m.portal == Portal::Open || m.portal == Portal::Opening || m.muse.busy()) return 10 * kMinute;
     if (m.sync.state == Sync::Running || m.transcribing) return 45 * kMinute;  // the first sync can take a while
-    return (screen_ == Screen::Note ? 15 : 5) * kMinute;
+    return (screen_ == Screen::Note || screen_ == Screen::Reading ? 15 : 5) * kMinute;
 }
 
 Action App::open(int64_t id, Screen from) {
@@ -879,6 +1063,19 @@ void App::leaveRecorder() {
 }
 
 Action App::tick(const Model& m) {
+    adopt(m);
+    if (screen_ == Screen::Reading || screen_ == Screen::BookMenu || screen_ == Screen::Contents) {
+        const Here h = here(m);
+        // After waking, or when the text size has changed.
+        if (!asking_ && !failed(m) && (!h.part || h.part->size != m.textSize)) return ask(section_, offset_);
+    }
+    if (moved_) {
+        moved_ = false;
+        if (const Here h = here(m); h.part) {
+            percent_ = percentAt(*m.reading.book, *h.part, h.part->pageAt(h.offset));
+            return Action::BookMoved;
+        }
+    }
     if (screen_ == Screen::Recording && m.rec.phase == RecorderState::Done) {
         recording_ = m.rec.id;
         askedAt_ = m.up;
@@ -896,8 +1093,9 @@ Action App::select(const Model& m) {
         case Screen::Home:
             homeSel_ = sel_;
             if (kHome[sel_].screen == Screen::Notes) listSel_ = 0;
+            if (kHome[sel_].screen == Screen::Books) shelfSel_ = 0, shelfKey_ = 0;
             show(kHome[homeSel_].screen);
-            return Action::None;
+            return screen_ == Screen::Books ? Action::ListBooks : Action::None;
         case Screen::Todos: {
             const auto visible = visibleTodos(m);
             const int at = todoIndex(m, visible);
@@ -961,6 +1159,37 @@ Action App::select(const Model& m) {
                     return Action::DeleteRecording;
             }
         }
+        case Screen::Books: {
+            const int at = shelfIndex(m);
+            if (at < 0) return Action::None;
+            const auto& e = m.shelf->list[at];
+            shelfSel_ = at, shelfKey_ = e.id;
+            if (e.id != book_) moved_ = false;
+            book_ = e.id, section_ = e.section, offset_ = e.offset, percent_ = e.percent;
+            show(Screen::Reading);
+            return ask(section_, offset_);
+        }
+        case Screen::Reading:
+            if (here(m).part && !failed(m)) show(Screen::BookMenu);
+            return Action::None;
+        case Screen::BookMenu:
+            if (sel_ == 1) {
+                int at = -1;
+                if (const Here h = here(m); h.part) at = chapterAt(*m.reading.book, *h.part, h.part->pageAt(h.offset)).chapter;
+                show(Screen::Contents);
+                sel_ = std::max(0, at);
+            } else if (sel_ == 2) {
+                size_ = std::clamp(m.textSize, 0, kTextSizes - 1);
+                sizeFrom_ = Screen::Reading;
+                show(Screen::TextSizes);
+            } else show(sel_ == 0 ? Screen::Reading : Screen::Books);
+            return Action::None;
+        case Screen::Contents: {
+            const books::Book* b = m.reading.book && m.reading.book->id == book_ ? m.reading.book.get() : nullptr;
+            if (!b || b->chapters.empty() || asking_) return Action::None;
+            jump_ = std::clamp<int>(sel_, 0, b->chapters.size() - 1);  // stays here until the chapter is ready
+            return ask(b->chapters[jump_].section, 0, jump_);
+        }
         case Screen::Recorded:
             if (sel_ < 2) return keep(sel_ ? voice::Kind::Todo : voice::Kind::Note);
             leaveRecorder();
@@ -973,7 +1202,7 @@ Action App::select(const Model& m) {
             setupSel_ = sel_;
             if (sel_ == 0) return m.sync.state == Sync::NotSetUp ? Action::None : Action::SyncNow;
             if (sel_ == 1) return Action::StartPortal;
-            if (sel_ == 2) size_ = std::clamp(m.textSize, 0, kTextSizes - 1);
+            if (sel_ == 2) size_ = std::clamp(m.textSize, 0, kTextSizes - 1), sizeFrom_ = Screen::Setup;
             if (sel_ == 3) return Action::SwitchBeeps;
             show(sel_ == 2 ? Screen::TextSizes : Screen::Tools);
             return Action::None;
@@ -1013,7 +1242,10 @@ Action App::back(const Model& m) {
         case Screen::NavTest:
         case Screen::Check: show(Screen::Tools); return Action::None;
         case Screen::Tools: show(Screen::Setup); return Action::None;
-        case Screen::TextSizes: show(Screen::Setup); return Action::SaveTextSize;
+        case Screen::TextSizes: show(sizeFrom_); return Action::SaveTextSize;
+        case Screen::Reading: show(Screen::Books); return Action::None;
+        case Screen::BookMenu:
+        case Screen::Contents: show(Screen::Reading); return Action::None;
         case Screen::Folder: show(Screen::Notes); return Action::None;
         case Screen::OneRecording: show(Screen::Recordings); return m.playing ? Action::StopPlaying : Action::None;
         case Screen::Recordings: recSel_ = 0; break;
@@ -1047,6 +1279,18 @@ void App::move(int step, const Model& m) {
         case Screen::Tools: within(kToolRows); toolsSel_ = sel_; break;
         case Screen::PowerMenu: within(2); break;
         case Screen::Recorded: within(3); break;
+        case Screen::BookMenu: within(kBookRows); break;
+        case Screen::Contents:
+            if (m.reading.book && m.reading.book->id == book_ && jump_ < 0) within(static_cast<int>(m.reading.book->chapters.size()));
+            break;
+        case Screen::Books:
+            if (const int at = shelfIndex(m); at >= 0) {
+                sel_ = at;
+                within(m.shelf->count());
+                shelfSel_ = sel_, shelfKey_ = m.shelf->list[sel_].id;
+            }
+            break;
+        case Screen::Reading: turn(step, m); break;
         case Screen::Recordings:
             if (m.recordings) within(static_cast<int>(m.recordings->list.size()));
             recSel_ = sel_;
@@ -1081,7 +1325,7 @@ void App::move(int step, const Model& m) {
             break;
         case Screen::Note:
             if (m.doc && m.doc->id == note_) {
-                const int last = static_cast<int>(m.doc->pages.size()) - 1;
+                const int last = m.doc->count() - 1;
                 page_ = std::clamp(std::min(page_, last) + step, 0, last);
             }
             break;
@@ -1096,6 +1340,7 @@ Action App::onButton(const ButtonEvent& e, const Model& m) {
     }
     if (e.press == Press::Release) return Action::None;
     message_.clear();
+    adopt(m);
     if (screen_ == Screen::Recording && m.rec.busy()) return Action::None;  // letting go of BOOT ends it
     switch (e.button) {
         case Button::Boot: return e.press == Press::Hold ? record(m) : Action::None;
@@ -1110,7 +1355,15 @@ Action App::onButton(const ButtonEvent& e, const Model& m) {
             if (e.press == Press::Tap && screen_ != Screen::Check && !m.soak.running) return Action::Sleep;
             return Action::None;
         case Button::Up:
-        case Button::Down: move(e.button == Button::Down ? 1 : -1, m); return Action::None;
+        case Button::Down: {
+            const int step = e.button == Button::Down ? 1 : -1;
+            if (const Here h = here(m); screen_ == Screen::Reading && h.part && !asking_) {  // on to the next part of the book, or back
+                const int page = h.part->pageAt(h.offset) + step, next = section_ + step;
+                if ((page < 0 || page >= h.part->count()) && next >= 0 && next < static_cast<int>(m.reading.book->sections.size())) return ask(next, step > 0 ? 0 : kEnd);
+            }
+            move(step, m);
+            return Action::None;
+        }
         case Button::Middle: return e.press == Press::Tap ? select(m) : back(m);
         default: return Action::None;
     }
@@ -1125,6 +1378,9 @@ void App::render(Canvas& c, const Model& m) const {
             return;
         case Screen::BatteryEmpty: centered(c, "", "Battery empty", "Please charge"); return;
         case Screen::Note: drawNote(c, m); return;
+        case Screen::Reading:
+            if (here(m).part && !failed(m)) return drawReading(c, m);
+            break;
         default: break;
     }
     statusBar(c, m);
@@ -1138,6 +1394,10 @@ void App::render(Canvas& c, const Model& m) const {
         }
         case Screen::Folder: drawFolder(c, m, folder_, sel_); break;
         case Screen::Recordings: drawRecordings(c, m); break;
+        case Screen::Books: drawBooks(c, m); break;
+        case Screen::Reading: drawReading(c, m); break;
+        case Screen::BookMenu: drawBookMenu(c, m); break;
+        case Screen::Contents: drawContents(c, m); break;
         case Screen::OneRecording: drawOneRecording(c, m); break;
         case Screen::Recording: drawRecording(c, m); break;
         case Screen::Recorded: drawRecorded(c, m); break;

@@ -6,6 +6,7 @@
 #include <vector>
 #include "core/app.h"
 #include "core/form.h"
+#include "core/reader.h"
 #include "core/text.h"
 #include "muse/protocol.h"
 
@@ -16,6 +17,9 @@ void testSyncRandom();
 void testButtonsRandom(int seed);
 void testVoice();
 void testVoiceRandom();
+void testBooks();
+std::string sampleEpub();
+std::unique_ptr<books::Source> memorySource(const std::string& s);
 
 static std::vector<ButtonEvent> play(ButtonTracker& t, uint32_t& now, bool down, uint32_t ms) {
     std::vector<ButtonEvent> out;
@@ -300,7 +304,7 @@ static void testApp() {
     App a;
     CHECK(a.onButton(tap(Button::Up), m) == Action::None && a.selected() == 0);
     for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
-    CHECK(a.selected() == 4 && a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Setup);
+    CHECK(a.selected() == 5 && a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Setup);
     CHECK(a.onButton(tap(Button::Middle), m) == Action::SyncNow);
     for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
     a.onButton(tap(Button::Middle), m);
@@ -550,6 +554,44 @@ static void pictures(const std::string& dir) {
     m.muse.phase = MusePhase::Testing;
     m.muse.note = "Waiting for the answer…";
     save(dir, "20-muse-testing", u, m);
+    // Books
+    auto shelf = std::make_shared<books::Shelf>();
+    shelf->adopt({{"walden.epub", 1}, {"Austen/pride.epub", 1}, {"Guides/router.md", 1}, {"broken.epub", 1}, {"alice.epub", 1}});
+    const auto book = [&](const char* path, const char* title, const char* author, int percent, int64_t opened) {
+        auto* e = shelf->find(books::idOf(path));
+        e->title = title, e->author = author, e->percent = percent, e->opened = opened, e->known = true;
+        return e;
+    };
+    book("walden.epub", "Walden, and On The Duty Of Civil Disobedience", "Henry David Thoreau", 34, 90);
+    book("Austen/pride.epub", "Pride and Prejudice", "Jane Austen", 100, 80);
+    book("Guides/router.md", "Router guide", "", 0, 0);
+    book("alice.epub", "Alice's Adventures in Wonderland", "Lewis Carroll", 3, 70);
+    book("broken.epub", "broken", "", 0, 0)->error = "This book is damaged, or isn't a book inkpad can read.";
+    shelf->sort();
+    m = sample();
+    m.shelf = std::make_shared<books::Shelf>();
+    App b;
+    b.show(Screen::Books);
+    save(dir, "39-no-books", b, m);
+    m.shelf = shelf;
+    save(dir, "40-books", b, m);
+    App home;
+    save(dir, "1-home", home, m);
+    Reader reader([](const std::string&) { return memorySource(sampleEpub()); });
+    const auto follow = [&](Action act) {
+        for (; act == Action::OpenBook; act = b.tick(m)) m.reading = reader.open(b.bookRequest(), "a.epub", m.textSize);
+        b.tick(m);
+    };
+    const Action opened = b.onButton(tap(Button::Middle), m);
+    save(dir, "41-opening", b, m);
+    follow(opened);
+    for (int i = 0; i < 4; i++) follow(b.onButton(tap(Button::Down), m));
+    save(dir, "42-reading", b, m);
+    b.onButton(tap(Button::Middle), m);
+    save(dir, "43-book-menu", b, m);
+    b.onButton(tap(Button::Down), m);
+    b.onButton(tap(Button::Middle), m);
+    save(dir, "44-contents", b, m);
     App none;  // nothing known yet must still draw
     save(dir, "13-home-unknown", none, Model{});
 }
@@ -557,12 +599,13 @@ static void pictures(const std::string& dir) {
 int main(int argc, char** argv) {
     setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
     tzset();
-    // The slow groups can run beside each other: tests FOLDER basic | sync | buttons | buttons2 | voice. All of them without a name.
+    // The slow groups can run beside each other: tests FOLDER basic | sync | buttons | buttons2 | voice | books. All of them without a name.
     const std::string group = argc > 2 ? argv[2] : "";
     if (group.empty() || group == "sync") testSyncRandom();
     if (group.empty() || group == "buttons") testButtonsRandom(1);
     if (group.empty() || group == "buttons2") testButtonsRandom(2);
     if (group.empty() || group == "voice") testVoiceRandom();
+    if (group.empty() || group == "books") testBooks();
     if (group.empty() || group == "basic") {
         testVoice();
         testButtons();
