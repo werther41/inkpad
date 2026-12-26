@@ -119,6 +119,28 @@ bool settings::forgetMuse() {
     return err == ESP_ERR_NVS_NOT_FOUND || (check(err) && check(nvs_commit(n.h_)));
 }
 
+NotesSettings settings::notes() {
+    Nvs n;
+    return {n.str("notes_url"), n.str("notes_vault"), n.str("notes_token"), n.str("notes_folders"), n.str("notes_todo")};
+}
+
+bool settings::saveNotes(const NotesSettings& s) {
+    Nvs n;
+    return n.ok_ && check(nvs_set_str(n.h_, "notes_url", s.url.c_str())) && check(nvs_set_str(n.h_, "notes_vault", s.vault.c_str())) &&
+           check(nvs_set_str(n.h_, "notes_token", s.token.c_str())) && check(nvs_set_str(n.h_, "notes_folders", s.folders.c_str())) &&
+           check(nvs_set_str(n.h_, "notes_todo", s.todoPath.c_str())) && check(nvs_commit(n.h_));
+}
+
+int settings::textSize() {
+    const int i = Nvs().num("text_size", 1);
+    return i >= 0 && i < kTextSizes ? i : 1;
+}
+
+void settings::saveTextSize(int size) {
+    Nvs n;
+    if (n.ok_) check(nvs_set_i32(n.h_, "text_size", size)) && check(nvs_commit(n.h_));
+}
+
 int settings::crashCount() { return Nvs().num("crashes", 0); }
 
 void settings::addCrash() {

@@ -12,14 +12,9 @@ struct HomeRow {
     const char* name;
     Screen screen;
 };
-constexpr HomeRow kHome[] = {
-    {"Stability test", Screen::Soak},
-    {"Device check", Screen::Check},
-    {"Text sizes", Screen::TextSizes},
-    {"Muse test", Screen::Muse},
-    {"Setup", Screen::Setup},
-};
-constexpr int kHomeRows = sizeof(kHome) / sizeof(kHome[0]);
+constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Muse", Screen::Muse}, {"Setup", Screen::Setup}};
+constexpr HomeRow kTools[] = {{"Stability test", Screen::Soak}, {"Screen test", Screen::NavTest}, {"Device check", Screen::Check}};
+constexpr int kHomeRows = 4, kToolRows = 3, kSetupRows = 4, kRecent = 4;
 
 std::string num(long v) { return std::to_string(v); }
 
@@ -57,7 +52,14 @@ void statusBar(Canvas& c, const Model& m) {
     x -= 28;
     wifiIcon(c, x, y, m.wifi);
     x -= 26;
-    const char* note = m.charging ? "Charging" : m.usb ? "Plugged in" : m.wifi == Wifi::Connecting ? "Connecting" : "";
+    std::string last = m.sync.last;
+    if (const size_t space = last.find(' '); space != std::string::npos) last.resize(space);
+    const std::string note = m.sync.state == Sync::Running ? "Syncing"
+                           : m.sync.waiting                ? num(m.sync.waiting) + " waiting"
+                           : m.sync.state == Sync::Failed  ? "Not synced"
+                           : !last.empty()                 ? "Synced " + last
+                           : m.wifi == Wifi::Connecting    ? "Connecting"
+                                                           : "";
     c.text(x, y, note, fonts::r24, Align::Right);
     c.fill(0, 46, kWidth, 2);
 }
@@ -117,21 +119,190 @@ std::string soakSummary(const SoakRecord& r) {
     return "";
 }
 
-const Font* const kSizes[] = {&fonts::r26, &fonts::r30, &fonts::r34, &fonts::r38};
 const char* const kSizeNames[] = {"Small", "Medium", "Large", "Extra large"};
 
+// "2:05 PM", "Yesterday", "Dec 22" or "Dec 22, 2025"
+std::string when(int64_t ms, time_t now) {
+    const time_t t = static_cast<time_t>(ms / 1000);
+    struct tm a, b;
+    localtime_r(&t, &a);
+    localtime_r(&now, &b);
+    char s[32];
+    const auto same = [&] { return a.tm_year == b.tm_year && a.tm_yday == b.tm_yday; };
+    if (now && same()) {
+        strftime(s, sizeof s, "%I:%M %p", &a);
+        return s[0] == '0' ? s + 1 : s;
+    }
+    b.tm_mday--;
+    b.tm_hour = 12;
+    b.tm_isdst = -1;
+    mktime(&b);
+    if (now && same()) return "Yesterday";
+    localtime_r(&now, &b);
+    char month[8];
+    strftime(month, sizeof month, "%b", &a);
+    std::string out = std::string(month) + " " + num(a.tm_mday);
+    if (!now || a.tm_year != b.tm_year) out += ", " + num(a.tm_year + 1900);
+    return out;
+}
+
+// Splits a list into screenfuls and returns the one with `sel` in it.
+struct Range {
+    int begin, end;
+};
+Range screenful(const std::vector<int>& heights, int sel, int room) {
+    Range r = {0, 0};
+    for (int i = 0, used = 0; i < static_cast<int>(heights.size()); i++) {
+        if (used + heights[i] > room && i > r.begin) {
+            if (sel < i) break;
+            r.begin = i;
+            used = 0;
+        }
+        used += heights[i];
+        r.end = i + 1;
+    }
+    return r;
+}
+
+void more(Canvas& c, Range r, int total) {
+    if (r.end - r.begin < total) c.text(kWidth / 2, kHeight - 66, num(r.begin + 1) + " to " + num(r.end) + " of " + num(total), fonts::r22, Align::Center);
+}
+
+void section(Canvas& c, int y, const std::string& name) {
+    c.text(M, y, ellipsize(name, fonts::b24, kWidth - 2 * M), fonts::b24);
+    c.fill(M, y + 19, kWidth - 2 * M, 1);
+}
+
+std::string folderName(const std::string& path) { return path.empty() ? "Not in a folder" : path; }
+
+void noteRow(Canvas& c, int y, const notes::Note& n, const std::string& below, time_t now, bool on) {
+    if (on) c.fill(12, y - 26, kWidth - 24, 78);
+    const int w = c.text(kRight - 4, y, when(n.changed, now), fonts::r22, Align::Right, !on);
+    c.text(M + 4, y, ellipsize(notes::titleOf(n.path), fonts::b30, kWidth - 2 * M - w - 24), fonts::b30, Align::Left, !on);
+    c.text(M + 4, y + 34, ellipsize(below, fonts::r22, kWidth - 2 * M - 8), fonts::r22, Align::Left, !on);
+}
+
+// Why there is nothing to show yet.
+void drawEmpty(Canvas& c, int y, const Model& m, const char* none) {
+    if (m.sync.state == Sync::NotSetUp) y = paragraph(c, y, "Add your notes server first. Go to Setup and open the setup page.");
+    else if (!m.sdOk) y = paragraph(c, y, "No SD card found. Turn inkpad off, insert one, then turn it on.");
+    else if (!m.library) y = paragraph(c, y, "Reading the SD card…");
+    else if (m.sync.state == Sync::Running) y = paragraph(c, y, "Getting your notes…");
+    else y = paragraph(c, y, none);
+    if (m.sync.state == Sync::Failed) paragraph(c, y + 12, m.sync.error, fonts::b26);
+}
+
 void drawHome(Canvas& c, const Model& m, int sel) {
-    c.text(M, 90, m.shortDate.empty() ? "inkpad" : m.shortDate, m.shortDate.empty() ? fonts::b42 : fonts::b34);
-    int y = paragraph(c, 142, "This first version only tests the hardware. Notes and todos come next.");
-    y += 8;
-    c.fill(M, y, kWidth - 2 * M, 2);
-    y += 48;
-    const std::string right[] = {soakSummary(m.soak), m.crashReports ? num(m.crashReports) + " crash reports" : "", "", "",
-                                 m.wifi == Wifi::Connected ? "" : wifiText(m.wifi)};
+    c.text(M, 86, m.shortDate.empty() ? "inkpad" : m.shortDate, m.shortDate.empty() ? fonts::b42 : fonts::b34);
+    int open = 0;
+    int y = 178;
+    if (m.todos)
+        for (const auto& t : *m.todos) {
+            if (t.done) continue;
+            if (open++ >= 3) continue;
+            checkbox(c, M, y, 28, false);
+            c.text(M + 42, y, ellipsize(t.text, fonts::r30, kWidth - 2 * M - 42), fonts::r30);
+            y += 46;
+        }
+    if (open) c.text(M, 134, "Next up", fonts::b24);
+    else if (m.sync.state == Sync::NotSetUp || !m.todos || !m.library) drawEmpty(c, 146, m, "");
+    else c.text(M, 178, "No open todos", fonts::r30);
+    c.fill(M, 312, kWidth - 2 * M, 2);
+    y = 358;
+    const int total = m.library ? static_cast<int>(m.library->notes.size()) : 0;
+    const std::string right[] = {open ? num(open) + " open" : "", total ? num(total) + (total == 1 ? " note" : " notes") : "", "",
+                                 m.crashReports ? num(m.crashReports) + (m.crashReports == 1 ? " crash report" : " crash reports") : ""};
     for (int i = 0; i < kHomeRows; i++, y += 66) menuRow(c, y, kHome[i].name, right[i], i == sel);
+    if (!m.sync.notice.empty()) paragraph(c, 640, m.sync.notice, fonts::r24, 32);
+    hints(c, {"Up/Down: move", "Press: open"});
+}
+
+void drawNotes(Canvas& c, const Model& m, int sel) {
+    const int total = m.library ? static_cast<int>(m.library->notes.size()) : 0;
+    title(c, "Notes", total ? num(total) + (total == 1 ? " note" : " notes") : "");
+    if (!total) {
+        drawEmpty(c, 146, m, "No notes in the folders you chose.");
+        hints(c, {"Hold middle button: back"});
+        return;
+    }
+    const auto folders = m.library->folders();
+    const int recent = std::min(total, kRecent), count = recent + static_cast<int>(folders.size());
+    std::vector<int> heights;
+    for (int i = 0; i < count; i++) heights.push_back((i < recent ? 82 : 48) + (i == 0 ? 50 : i == recent ? 56 : 0));
+    const Range r = screenful(heights, sel, kHeight - 80 - 118);
+    int y = 118;
+    for (int i = r.begin; i < r.end; i++) {
+        if (i == 0) section(c, y + 22, "Recent"), y += 50;
+        if (i == recent) section(c, y + 32, "Folders"), y += 56;
+        if (i < recent) {
+            const auto& n = m.library->notes[i];
+            noteRow(c, y + 28, n, folderName(notes::folderOf(n.path)), m.now, i == sel);
+            y += 82;
+        } else {
+            const auto& f = folders[i - recent];
+            const bool on = i == sel;
+            if (on) c.fill(12, y, kWidth - 24, 48);
+            const int w = c.text(kRight - 4, y + 24, num(f.count), fonts::r24, Align::Right, !on);
+            c.text(M + 4, y + 24, ellipsize(folderName(f.path), fonts::r30, kWidth - 2 * M - w - 24), fonts::r30, Align::Left, !on);
+            y += 48;
+        }
+    }
+    more(c, r, count);
+    hints(c, {"Up/Down: move", "Press: open", "Hold: back"});
+}
+
+std::vector<const notes::Note*> inFolder(const Model& m, const std::string& folder) {
+    std::vector<const notes::Note*> out;
+    if (m.library)
+        for (const auto& n : m.library->notes)
+            if (notes::folderOf(n.path) == folder) out.push_back(&n);
+    return out;
+}
+
+void drawFolder(Canvas& c, const Model& m, const std::string& folder, int sel) {
+    const auto list = inFolder(m, folder);
+    const int count = static_cast<int>(list.size());
+    const std::string right = num(count) + (count == 1 ? " note" : " notes");
+    const int room = kWidth - 2 * M - textWidth(right, fonts::r24) - 20;
+    const std::string name = folderName(folder);
+    c.text(M, 86, ellipsize(name, textWidth(name, fonts::b42) <= room ? fonts::b42 : fonts::b30, room), textWidth(name, fonts::b42) <= room ? fonts::b42 : fonts::b30);
+    c.text(kRight, 90, right, fonts::r24, Align::Right);
+    c.fill(M, 116, kWidth - 2 * M, 1);
+    sel = std::clamp(sel, 0, std::max(0, count - 1));
+    const Range r = screenful(std::vector<int>(count, 84), sel, kHeight - 80 - 126);
+    for (int i = r.begin, y = 154; i < r.end; i++, y += 84) noteRow(c, y, *list[i], list[i]->excerpt, m.now, i == sel);
+    more(c, r, count);
+    hints(c, {"Up/Down: move", "Press: open", "Hold: back"});
+}
+
+void drawTools(Canvas& c, const Model& m, int sel) {
+    title(c, "Tests and checks");
+    int y = 160;
+    const std::string right[] = {soakSummary(m.soak), m.nav.running ? "Running" : "", m.crashReports ? num(m.crashReports) + " crash reports" : ""};
+    for (int i = 0; i < kToolRows; i++, y += 66) menuRow(c, y, kTools[i].name, right[i], i == sel);
     c.text(M, 690, "Hold PWR for the power-off menu", fonts::r24);
     c.text(M, 724, "Version " + m.version, fonts::r22);
-    hints(c, {"Up/Down: move", "Press: open"});
+    hints(c, {"Up/Down: move", "Press: open", "Hold: back"});
+}
+
+void drawNavTest(Canvas& c, const Model& m) {
+    const NavTest& t = m.nav;
+    title(c, "Screen test");
+    if (!t.presses) {
+        int y = paragraph(c, 142, "Opens and closes the screens thousands of times, also while syncing, to find any that stop responding.");
+        y = paragraph(c, y + 16, "It takes about an hour. Keep it plugged in. Your todos and notes are only read, never changed.");
+        paragraph(c, y + 16, "Press any button to stop it.", fonts::b26);
+        hints(c, {"Press: start", "Hold: back"});
+        return;
+    }
+    c.fill(M, 126, kWidth - 2 * M, 72, true);
+    c.text(kWidth / 2, 162, t.running ? "Running" : t.stuck ? "Problem found" : t.presses >= t.target ? "Passed" : "Stopped early", fonts::b34, Align::Center, false);
+    fact(c, 240, "Button presses", num(t.presses) + " of " + num(t.target));
+    fact(c, 282, "Slowest answer", num(t.slowestMs) + " ms");
+    fact(c, 324, "Stopped responding", t.stuck ? num(t.stuck) + "x" : "Never");
+    if (t.stuck) fact(c, 366, "Last time on", t.stuckOn);
+    fact(c, t.stuck ? 408 : 366, "Syncs meanwhile", num(t.syncs));
+    hints(c, {"Press: start again", "Hold: back"});
 }
 
 void drawSoak(Canvas& c, const Model& m) {
@@ -202,8 +373,8 @@ void drawCheck(Canvas& c, const Model& m, const int* presses, bool bootHeld) {
 }
 
 void drawSizes(Canvas& c, int size) {
-    title(c, "Text sizes", kSizeNames[size]);
-    const Font& f = *kSizes[size];
+    title(c, "Text size", kSizeNames[size]);
+    const Font& f = *kBodyFonts[size];
     const int step = (f.ascent + f.descent) * 23 / 20;
     int y = 146;
     const std::string sample =
@@ -216,11 +387,16 @@ void drawSizes(Canvas& c, int size) {
         c.text(M, y, l, f);
         y += step;
     }
-    hints(c, {"Up/Down: change size", "Hold: back"});
+    hints(c, {"Up/Down: change size", "Hold: save, back"});
 }
 
-void drawSetup(Canvas& c, const Model& m) {
+void drawSetup(Canvas& c, const Model& m, int sel) {
     title(c, "Setup");
+    if (m.portal == Portal::Opening) {
+        paragraph(c, 142, "Starting the setup page…");
+        hints(c, {"Hold middle button: cancel"});
+        return;
+    }
     if (m.portal == Portal::Open) {
         int y = paragraph(c, 142, "1. On your phone or Mac, join this Wi-Fi:");
         c.text(M, y + 10, m.portalName, fonts::b34);
@@ -233,14 +409,24 @@ void drawSetup(Canvas& c, const Model& m) {
         hints(c, {"Hold middle button: cancel"});
         return;
     }
-    fact(c, 142, "Wi-Fi", wifiText(m.wifi));
-    if (!m.wifiName.empty()) fact(c, 184, "Network", m.wifiName);
-    int y = 246;
+    const SyncInfo& s = m.sync;
+    const std::string right[] = {
+        s.state == Sync::Running ? (s.total ? num(s.done) + " of " + num(s.total) : "Syncing") : s.state == Sync::NotSetUp ? "Not set up" : s.last,
+        "", kSizeNames[std::clamp(m.textSize, 0, 3)], ""};
+    const char* names[] = {"Sync now", m.wifi == Wifi::NotSetUp ? "Set up Wi-Fi" : "Open setup page", "Text size", "Tests and checks"};
+    int y = 150;
+    for (int i = 0; i < kSetupRows; i++, y += 66) menuRow(c, y, names[i], right[i], i == sel);
+    c.fill(M, y - 20, kWidth - 2 * M, 2);
+    y += 18;
+    fact(c, y, "Wi-Fi", m.wifi == Wifi::Connected ? m.wifiName : wifiText(m.wifi));
+    y += 48;
     if (m.portal == Portal::Failed) y = paragraph(c, y, "The setup page couldn't start. Turn inkpad off and on, then try again.", fonts::b26);
     else if (m.wifi == Wifi::Failed) y = paragraph(c, y, "Couldn't connect. Check the password, and that the network is 2.4 GHz.", fonts::b26);
     else if (m.wifi == Wifi::NotSetUp) y = paragraph(c, y, "Choose your Wi-Fi from your phone or Mac.");
-    menuRow(c, y + 40, m.wifi == Wifi::NotSetUp ? "Set up Wi-Fi" : "Open setup page", "", true);
-    hints(c, {"Press: open", "Hold: back"});
+    else if (s.state == Sync::NotSetUp) y = paragraph(c, y, "Add your notes server on the setup page.");
+    if (s.state == Sync::Failed) y = paragraph(c, y, s.error, fonts::b26);
+    if (!s.notice.empty()) paragraph(c, y, s.notice, fonts::b26);
+    hints(c, {"Up/Down: move", "Press: select", "Hold: back"});
 }
 
 void drawMuse(Canvas& c, const Model& m, int sel) {
@@ -327,35 +513,215 @@ void drawStandby(Canvas& c, const Model& m) {
         battery(c, left, 470, m.battery);
         c.text(left + 48, 470, pct, fonts::r30);
     }
+    if (!m.sync.last.empty()) c.text(kWidth / 2, 520, "Last synced " + m.sync.last, fonts::r26, Align::Center);
     c.text(kWidth / 2, 750, "Press PWR to wake", fonts::r24, Align::Center);
 }
 }  // namespace
 
-void App::show(Screen s) {
-    screen_ = s;
-    sel_ = s == Screen::Home ? homeSel_ : 0;
+const char* screenName(Screen s) {
+    static const char* const names[] = {"Home", "Todos", "Notes", "Folder", "Note", "Muse", "Setup", "Tests", "Stability test", "Screen test",
+                                        "Device check", "Text size", "Power menu", "Standby", "Powered off", "Battery empty"};
+    return names[static_cast<int>(s)];
 }
 
-void App::restore(uint8_t screen, uint8_t selected) {
-    if (screen > static_cast<uint8_t>(Screen::Setup)) return;
-    if (selected < kHomeRows) homeSel_ = selected;
-    show(static_cast<Screen>(screen));
+static std::string keyOf(const notes::Todo& t) { return t.heading + "\n" + t.text; }
+
+std::vector<int> App::visibleTodos(const Model& m) const {
+    std::vector<int> out;
+    if (m.todos)
+        for (int i = 0; i < static_cast<int>(m.todos->size()); i++) {
+            const auto& t = (*m.todos)[i];
+            if (!t.done || std::find(kept_.begin(), kept_.end(), keyOf(t)) != kept_.end()) out.push_back(i);
+        }
+    return out;
+}
+
+// Which visible todo is selected: the same one as before, even if it moved.
+int App::todoIndex(const Model& m, const std::vector<int>& visible) const {
+    if (visible.empty()) return -1;
+    const int at = std::clamp(sel_, 0, static_cast<int>(visible.size()) - 1);
+    if (todoKey_.empty() || keyOf((*m.todos)[visible[at]]) == todoKey_) return at;
+    for (int i = 0; i < static_cast<int>(visible.size()); i++)
+        if (keyOf((*m.todos)[visible[i]]) == todoKey_) return i;
+    return at;
+}
+
+void App::drawTodos(Canvas& c, const Model& m) const {
+    const auto visible = visibleTodos(m);
+    int open = 0;
+    for (int i : visible) open += !(*m.todos)[i].done;
+    title(c, "Todos", visible.empty() ? "" : num(open) + " open");
+    if (visible.empty()) {
+        if (!m.todos || !m.library || m.sync.state == Sync::NotSetUp) drawEmpty(c, 146, m, "");
+        else paragraph(c, 146, m.sync.notice.empty() ? "No open todos." : m.sync.notice);
+        hints(c, {"Hold middle button: back"});
+        return;
+    }
+    const int sel = todoIndex(m, visible);
+    std::vector<std::vector<std::string>> lines;
+    std::vector<int> heights;
+    std::vector<bool> headed;
+    for (size_t i = 0; i < visible.size(); i++) {
+        const auto& t = (*m.todos)[visible[i]];
+        auto l = wrapText(t.text, fonts::r30, kWidth - 2 * M - 46 - t.indent * 24);
+        if (l.size() > 4) l.resize(4), l[3] = ellipsize(l[3] + " …", fonts::r30, kWidth - 2 * M - 46 - t.indent * 24);
+        headed.push_back(!t.heading.empty() && (!i || t.heading != (*m.todos)[visible[i - 1]].heading));
+        heights.push_back(20 + 36 * static_cast<int>(l.size()) + (headed.back() ? 50 : 0));
+        lines.push_back(std::move(l));
+    }
+    const Range r = screenful(heights, sel, kHeight - 84 - 118);
+    int y = 118;
+    for (int i = r.begin; i < r.end; i++) {
+        const auto& t = (*m.todos)[visible[i]];
+        if (headed[i]) section(c, y + 24, t.heading), y += 50;
+        const bool on = i == sel;
+        const int h = 20 + 36 * static_cast<int>(lines[i].size()), x = M + t.indent * 24;
+        if (on) c.fill(12, y, kWidth - 24, h);
+        checkbox(c, x, y + 28, 28, t.done, !on);
+        for (size_t k = 0; k < lines[i].size(); k++) {
+            const int w = c.text(x + 42, y + 28 + 36 * static_cast<int>(k), lines[i][k], fonts::r30, Align::Left, !on);
+            if (t.done) c.fill(x + 42, y + 29 + 36 * static_cast<int>(k), w, 2, !on);
+        }
+        y += h;
+    }
+    if (!message_.empty()) {
+        const auto text = wrapText(message_, fonts::b24, kWidth - 2 * M - 24);
+        const int h = 24 + 32 * static_cast<int>(text.size());
+        c.fill(M, kHeight - 58 - h, kWidth - 2 * M, h, false);
+        c.frame(M, kHeight - 58 - h, kWidth - 2 * M, h, 3);
+        for (size_t k = 0; k < text.size(); k++) c.text(M + 12, kHeight - 58 - h + 28 + 32 * static_cast<int>(k), text[k], fonts::b24);
+    } else {
+        more(c, r, static_cast<int>(visible.size()));
+    }
+    hints(c, {"Up/Down: move", "Press: tick", "Hold: back"});
+}
+
+void App::drawNote(Canvas& c, const Model& m) const {
+    if (!m.doc || m.doc->id != note_ || m.docFailed == note_) {
+        const notes::Note* n = m.library ? m.library->find(note_) : nullptr;
+        if (n) c.text(M, 24, ellipsize(folderName(notes::folderOf(n->path)), fonts::r22, kWidth - 2 * M), fonts::r22);
+        c.fill(0, 46, kWidth, 2);
+        if (n) c.text(M, 86, ellipsize(notes::titleOf(n->path), fonts::b42, kWidth - 2 * M), fonts::b42);
+        paragraph(c, 146, m.docFailed == note_ ? "This note couldn't be opened. Sync, then try again." : "Opening…");
+        hints(c, {"Hold middle button: back"});
+        return;
+    }
+    const int pages = static_cast<int>(m.doc->pages.size()), page = std::clamp(page_, 0, pages - 1);
+    const int w = c.text(kRight, 24, "Page " + num(page + 1) + " of " + num(pages), fonts::r22, Align::Right);
+    c.text(M, 24, ellipsize(folderName(m.doc->folder), fonts::r22, kWidth - 2 * M - w - 20), fonts::r22);
+    c.fill(0, 46, kWidth, 2);
+    drawPage(c, m.doc->pages[page]);
+    hints(c, {"Up/Down: page", "Hold: back"});
+}
+
+void App::show(Screen s) {
+    if (s != Screen::Todos) kept_.clear();
+    screen_ = s;
+    message_.clear();
+    todoKey_.clear();
+    sel_ = s == Screen::Home ? homeSel_ : s == Screen::Setup ? setupSel_ : s == Screen::Tools ? toolsSel_ : s == Screen::Notes ? listSel_ : s == Screen::Folder ? folderSel_ : 0;
+}
+
+Place App::place() const {
+    Place p;
+    const Screen s = screen_ == Screen::PowerMenu ? before_ : screen_;
+    p.screen = static_cast<uint8_t>(s);
+    p.from = static_cast<uint8_t>(from_);
+    p.home = homeSel_, p.setup = setupSel_, p.tools = toolsSel_, p.list = listSel_, p.folderSel = folderSel_, p.page = page_;
+    p.note = note_;
+    if (folder_.size() < sizeof p.folder) std::copy(folder_.begin(), folder_.end(), p.folder);
+    else if (s == Screen::Folder || (s == Screen::Note && from_ == Screen::Folder)) p.screen = static_cast<uint8_t>(Screen::Notes);
+    return p;
+}
+
+void App::restore(const Place& p) {
+    const Screen s = static_cast<Screen>(p.screen), from = static_cast<Screen>(p.from);
+    if (s > Screen::TextSizes || (from != Screen::Notes && from != Screen::Folder) || p.page < 0) return;
+    const auto row = [](int v, int count) { return v >= 0 && v < count ? v : 0; };
+    homeSel_ = row(p.home, kHomeRows);
+    setupSel_ = row(p.setup, kSetupRows);
+    toolsSel_ = row(p.tools, kToolRows);
+    listSel_ = row(p.list, 10000);
+    folderSel_ = row(p.folderSel, 10000);
+    folder_.assign(p.folder, std::find(p.folder, p.folder + sizeof p.folder, '\0'));
+    from_ = from;
+    note_ = p.note;
+    show(s);
+    page_ = p.page;
 }
 
 uint32_t App::idleLimitMs(const Model& m) const {
-    if (m.soak.running) return 0;
-    if (m.portal == Portal::Open || m.muse.busy()) return 10 * kMinute;
-    return 5 * kMinute;
+    if (m.soak.running || m.nav.running) return 0;
+    if (m.portal == Portal::Open || m.portal == Portal::Opening || m.muse.busy()) return 10 * kMinute;
+    if (m.sync.state == Sync::Running) return 45 * kMinute;  // the first sync can take a while
+    return (screen_ == Screen::Note ? 15 : 5) * kMinute;
+}
+
+Action App::open(int64_t id, Screen from) {
+    note_ = id;
+    from_ = from;
+    page_ = 0;
+    show(Screen::Note);
+    return Action::OpenNote;
 }
 
 Action App::select(const Model& m) {
     switch (screen_) {
         case Screen::Home:
             homeSel_ = sel_;
+            if (kHome[sel_].screen == Screen::Notes) listSel_ = 0;
             show(kHome[homeSel_].screen);
+            return Action::None;
+        case Screen::Todos: {
+            const auto visible = visibleTodos(m);
+            const int at = todoIndex(m, visible);
+            if (at < 0) return Action::None;
+            const auto& t = (*m.todos)[visible[at]];
+            sel_ = at;
+            todoKey_ = keyOf(t);
+            if (t.twice) {
+                message_ = "This todo is in your file twice, so inkpad can't tell which one to tick. Change one of them in Obsidian.";
+                return Action::None;
+            }
+            if (notes::toggled(t.line).empty()) {
+                message_ = "This todo has a special mark. Change it in Obsidian.";
+                return Action::None;
+            }
+            if (std::find(kept_.begin(), kept_.end(), todoKey_) == kept_.end()) kept_.push_back(todoKey_);
+            tick_ = t.line;
+            return Action::TickTodo;
+        }
+        case Screen::Notes: {
+            if (!m.library || m.library->notes.empty()) return Action::None;
+            const int recent = std::min<int>(m.library->notes.size(), kRecent);
+            const auto folders = m.library->folders();
+            listSel_ = sel_ = std::clamp(sel_, 0, recent + static_cast<int>(folders.size()) - 1);
+            if (sel_ < recent) return open(m.library->notes[sel_].id, Screen::Notes);
+            folder_ = folders[sel_ - recent].path;
+            folderSel_ = 0;
+            show(Screen::Folder);
+            return Action::None;
+        }
+        case Screen::Folder: {
+            const auto list = inFolder(m, folder_);
+            if (list.empty()) return Action::None;
+            folderSel_ = std::clamp<int>(sel_, 0, list.size() - 1);
+            return open(list[folderSel_]->id, Screen::Folder);
+        }
+        case Screen::Setup:
+            if (m.portal == Portal::Open || m.portal == Portal::Opening) return Action::None;
+            setupSel_ = sel_;
+            if (sel_ == 0) return m.sync.state == Sync::NotSetUp ? Action::None : Action::SyncNow;
+            if (sel_ == 1) return Action::StartPortal;
+            if (sel_ == 2) size_ = std::clamp(m.textSize, 0, kTextSizes - 1);
+            show(sel_ == 2 ? Screen::TextSizes : Screen::Tools);
+            return Action::None;
+        case Screen::Tools:
+            toolsSel_ = sel_;
+            show(kTools[sel_].screen);
             return screen_ == Screen::Check ? Action::RefreshCheck : Action::None;
         case Screen::Soak: return m.soak.running || !m.sdOk ? Action::None : Action::StartSoak;
-        case Screen::Setup: return m.portal == Portal::Open ? Action::None : Action::StartPortal;
+        case Screen::NavTest: return m.nav.running || m.soak.running ? Action::None : Action::StartNavTest;
         case Screen::Muse:
             switch (m.muse.phase) {
                 case MusePhase::Confirm: return Action::MuseConfirm;
@@ -381,9 +747,17 @@ Action App::back(const Model& m) {
     switch (screen_) {
         case Screen::Soak:
             if (m.soak.running) return Action::StopSoak;
-            break;
+            show(Screen::Tools);
+            return Action::None;
+        case Screen::NavTest:
+        case Screen::Check: show(Screen::Tools); return Action::None;
+        case Screen::Tools: show(Screen::Setup); return Action::None;
+        case Screen::TextSizes: show(Screen::Setup); return Action::SaveTextSize;
+        case Screen::Folder: show(Screen::Notes); return Action::None;
+        case Screen::Note: show(from_); return Action::None;
         case Screen::Setup:
-            if (m.portal == Portal::Open) return Action::StopPortal;
+            if (m.portal == Portal::Open || m.portal == Portal::Opening) return Action::StopPortal;
+            setupSel_ = 0;
             break;
         case Screen::Muse:
             if (m.muse.busy()) return m.muse.phase == MusePhase::Stopping ? Action::None : Action::MuseCancel;
@@ -399,11 +773,53 @@ Action App::back(const Model& m) {
     return Action::None;
 }
 
+void App::move(int step, const Model& m) {
+    const auto within = [&](int count) { sel_ = std::clamp(sel_ + step, 0, std::max(0, count - 1)); };
+    switch (screen_) {
+        case Screen::Home: within(kHomeRows); homeSel_ = sel_; break;
+        case Screen::Tools: within(kToolRows); toolsSel_ = sel_; break;
+        case Screen::PowerMenu: within(2); break;
+        case Screen::Setup:
+            if (m.portal == Portal::Off || m.portal == Portal::Failed) within(kSetupRows), setupSel_ = sel_;
+            break;
+        case Screen::Muse:
+            if (!m.muse.busy()) within(2);
+            break;
+        case Screen::TextSizes: size_ = std::clamp(size_ + step, 0, kTextSizes - 1); break;
+        case Screen::Todos: {
+            const auto visible = visibleTodos(m);
+            const int at = todoIndex(m, visible);
+            if (at < 0) break;
+            sel_ = at;
+            within(static_cast<int>(visible.size()));
+            todoKey_ = keyOf((*m.todos)[visible[sel_]]);
+            break;
+        }
+        case Screen::Notes:
+            if (m.library) within(std::min<int>(m.library->notes.size(), kRecent) + static_cast<int>(m.library->folders().size()));
+            listSel_ = sel_;
+            break;
+        case Screen::Folder:
+            within(static_cast<int>(inFolder(m, folder_).size()));
+            folderSel_ = sel_;
+            break;
+        case Screen::Note:
+            if (m.doc && m.doc->id == note_) {
+                const int last = static_cast<int>(m.doc->pages.size()) - 1;
+                page_ = std::clamp(std::min(page_, last) + step, 0, last);
+            }
+            break;
+        default: break;
+    }
+}
+
 Action App::onButton(const ButtonEvent& e, const Model& m) {
     if (screen_ == Screen::Check) {
         if (e.press != Press::Release) presses_[static_cast<int>(e.button)]++;
         if (e.button == Button::Boot) bootHeld_ = e.press == Press::Hold;
     }
+    if (e.press == Press::Release) return Action::None;
+    message_.clear();
     switch (e.button) {
         case Button::Power:
             if (e.press == Press::Hold && screen_ != Screen::PowerMenu) {
@@ -416,18 +832,8 @@ Action App::onButton(const ButtonEvent& e, const Model& m) {
             if (e.press == Press::Tap && screen_ != Screen::Check && !m.soak.running) return Action::Sleep;
             return Action::None;
         case Button::Up:
-        case Button::Down: {
-            const int step = e.button == Button::Down ? 1 : -1;
-            if (screen_ == Screen::Home) homeSel_ = sel_ = std::clamp(sel_ + step, 0, kHomeRows - 1);
-            if (screen_ == Screen::Muse && !m.muse.busy()) sel_ = std::clamp(sel_ + step, 0, 1);
-            if (screen_ == Screen::PowerMenu) sel_ = std::clamp(sel_ + step, 0, 1);
-            if (screen_ == Screen::TextSizes) size_ = std::clamp(size_ + step, 0, 3);
-            return Action::None;
-        }
-        case Button::Middle:
-            if (e.press == Press::Tap) return select(m);
-            if (e.press == Press::Hold) return back(m);
-            return Action::None;
+        case Button::Down: move(e.button == Button::Down ? 1 : -1, m); return Action::None;
+        case Button::Middle: return e.press == Press::Tap ? select(m) : back(m);
         default: return Action::None;
     }
 }
@@ -440,17 +846,34 @@ void App::render(Canvas& c, const Model& m) const {
             centered(c, "", "Powered off", m.usb ? "Unplug USB to finish" : "Hold PWR to turn on");
             return;
         case Screen::BatteryEmpty: centered(c, "", "Battery empty", "Please charge"); return;
+        case Screen::Note: drawNote(c, m); return;
         default: break;
     }
     statusBar(c, m);
     switch (screen_) {
         case Screen::Home: drawHome(c, m, sel_); break;
+        case Screen::Todos: drawTodos(c, m); break;
+        case Screen::Notes: {
+            const int count = m.library ? std::min<int>(m.library->notes.size(), kRecent) + static_cast<int>(m.library->folders().size()) : 0;
+            drawNotes(c, m, std::clamp(sel_, 0, std::max(0, count - 1)));
+            break;
+        }
+        case Screen::Folder: drawFolder(c, m, folder_, sel_); break;
         case Screen::Soak: drawSoak(c, m); break;
+        case Screen::NavTest: drawNavTest(c, m); break;
         case Screen::Check: drawCheck(c, m, presses_, bootHeld_); break;
         case Screen::TextSizes: drawSizes(c, size_); break;
         case Screen::Muse: drawMuse(c, m, sel_); break;
-        case Screen::Setup: drawSetup(c, m); break;
+        case Screen::Setup: drawSetup(c, m, sel_); break;
+        case Screen::Tools: drawTools(c, m, sel_); break;
         case Screen::PowerMenu: drawPowerMenu(c, m, sel_); break;
         default: break;
     }
+}
+
+std::string changedText(int64_t ms, time_t now) {
+    if (ms <= 0) return "";
+    const std::string w = when(ms, now);
+    if (w.find(':') != std::string::npos) return "Changed today, " + w;
+    return "Changed " + (w == "Yesterday" ? std::string("yesterday") : w);
 }

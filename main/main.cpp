@@ -30,12 +30,10 @@ struct Message {
 };
 QueueHandle_t s_queue;
 
-struct Resume {  // survives deep sleep, not power off
-    uint32_t magic;
-    uint8_t screen, selected;
-};
-RTC_DATA_ATTR Resume s_resume;
-constexpr uint32_t kResumeMagic = 0x52534D31;
+// Survive deep sleep, not power off.
+RTC_DATA_ATTR uint32_t s_resumeMagic;
+RTC_DATA_ATTR uint8_t s_resume[sizeof(Place)];
+constexpr uint32_t kResumeMagic = 0x52534D32;
 
 App s_app;
 Model s_model;
@@ -83,9 +81,11 @@ void readClock() {
         s_model.time.clear();
         s_model.shortDate.clear();
         s_model.clockOk = false;
+        s_model.now = 0;
         return;
     }
     s_model.clockOk = true;
+    s_model.now = now;
     char b[40];
     const auto text = [&](const char* f) {
         strftime(b, sizeof b, f, &t);
@@ -113,7 +113,16 @@ void readOthers() {
     s_model.wifi = net::state();
     s_model.address = net::address();
     s_model.sdOk = sd::mounted();
-    if (s_model.portal != Portal::Failed) s_model.portal = portal::isOpen() ? Portal::Open : Portal::Off;
+    const work::View v = work::view();
+    s_model.library = v.library;
+    s_model.todos = v.todos;
+    s_model.doc = v.doc;
+    s_model.docFailed = v.docFailed;
+    s_model.sync = v.sync;
+    s_model.portal = v.portal;
+    if (v.portal == Portal::Open) s_model.portalPassword = portal::password();
+    s_model.sdTotalMb = v.sdTotalMb, s_model.sdFreeMb = v.sdFreeMb;
+    s_model.nav = navtest::snapshot();
     s_model.soak = soak::snapshot();
     s_model.muse = musetest::snapshot();
 }
@@ -135,7 +144,7 @@ bool draw(bool force, bool full = false) {
 
 [[noreturn]] void deepSleep(int seconds) {
     epd::sleep();
-    sd::unmount();
+    sd::close();  // waits for a file that is being written
     gpio_set_level(pins::kSpeakerAmp, 0);
     gpio_hold_en(pins::kSpeakerAmp);
     gpio_deep_sleep_hold_en();
@@ -149,7 +158,9 @@ bool draw(bool force, bool full = false) {
 }
 
 [[noreturn]] void standby() {
-    s_resume = {kResumeMagic, static_cast<uint8_t>(s_app.screen()), static_cast<uint8_t>(s_app.selected())};
+    const Place place = s_app.place();
+    memcpy(s_resume, &place, sizeof place);
+    s_resumeMagic = kResumeMagic;
     musetest::stop(true);
     portal::close();
     net::stop();
@@ -166,12 +177,12 @@ bool draw(bool force, bool full = false) {
     portal::close();
     net::stop();
     diag::log(last == Screen::BatteryEmpty ? "power off: battery empty" : "power off");
-    s_resume = {};
+    s_resumeMagic = 0;
     s_app.show(last);
     readPower();
     draw(true, true);
     epd::sleep();
-    sd::unmount();
+    sd::close();
     power::off();
     vTaskDelay(pdMS_TO_TICKS(3000));
     deepSleep(0);  // still running, so USB is keeping the power on
@@ -181,23 +192,25 @@ void act(Action a) {
     switch (a) {
         case Action::Sleep: standby();
         case Action::PowerOff: powerOff(Screen::PoweredOff);
-        case Action::StartPortal:
-            musetest::stop(false);  // both need the radio to themselves
-            s_model.portal = portal::open() ? Portal::Open : Portal::Failed;
-            s_model.portalPassword = portal::password();
+        case Action::StartPortal: work::openPortal(); break;
+        case Action::StopPortal: work::closePortal(); break;
+        case Action::OpenNote: work::openNote(s_app.noteId(), s_model.textSize); break;
+        case Action::TickTodo:
+            if (!work::toggleTodo(s_app.todoLine())) s_app.say("Your todo file has changed, or already has the same todo with the other mark. Try again after a sync.");
             break;
-        case Action::StopPortal:
-            portal::close();
-            net::start();
+        case Action::SyncNow: work::syncNow(); break;
+        case Action::SaveTextSize:
+            s_model.textSize = s_app.textSize();
+            work::saveTextSize(s_model.textSize);
             break;
+        case Action::StartNavTest: navtest::start(); break;
+        case Action::StopNavTest: navtest::stop(); break;
         case Action::StartSoak:
             musetest::stop(false);
             soak::start();
             break;
         case Action::StopSoak: soak::stop(false); break;
-        case Action::RefreshCheck:
-            if (sd::mount()) sd::space(&s_model.sdTotalMb, &s_model.sdFreeMb);
-            break;
+        case Action::RefreshCheck: work::checkCard(); break;
         case Action::MusePair: musetest::pair(); break;
         case Action::MuseConfirm: musetest::confirm(); break;
         case Action::MuseTest: musetest::test(); break;
@@ -226,12 +239,21 @@ void uiTask(void*) {
 
         Message m;
         if (xQueueReceive(s_queue, &m, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            bool tested = false;
             do {  // take everything waiting, then draw once
-                if (m.kind == Msg::Button) {
+                if (m.kind == Msg::Button && navtest::snapshot().running) {
                     lastInput = nowMs();
-                    if (s_model.portal == Portal::Failed) s_model.portal = Portal::Off;
+                    navtest::stop();
+                    s_app.show(Screen::NavTest);
+                } else if (m.kind == Msg::Button) {
+                    lastInput = nowMs();
                     readOthers();
                     act(s_app.onButton(m.button, s_model));
+                } else if (m.kind == Msg::TestButton) {
+                    readOthers();
+                    const Action a = s_app.onButton(m.button, s_model);
+                    if (a == Action::OpenNote || a == Action::RefreshCheck) act(a);  // the rest would change something
+                    tested = true;
                 } else if (m.kind == Msg::SoakFrame) {
                     readOthers();
                     soak::frameShown(draw(true));
@@ -241,21 +263,25 @@ void uiTask(void*) {
                     deepSleep(kSoakSleepSeconds);
                 }
             } while (xQueueReceive(s_queue, &m, 0) == pdTRUE);
+            if (tested) {
+                readOthers();
+                draw(false);
+                navtest::answered(s_app.screen());
+            }
         }
+        if (s_model.nav.running && !navtest::snapshot().running) s_app.show(Screen::NavTest);  // it just finished
 
         if (portal::saved()) {
-            vTaskDelay(pdMS_TO_TICKS(1500));  // let the phone receive the answer
-            portal::close();
+            work::settingsChanged();
             s_model.wifiName = settings::wifiName();
             musetest::refresh();
-            net::start();
             lastInput = lastWifi = nowMs();
         }
         const bool testing = soak::snapshot().running;
         if (testing || musetest::snapshot().busy() || net::state() != Wifi::Failed) lastWifi = nowMs();
         else if (nowMs() - lastWifi > kWifiRetryMs) {
             lastWifi = nowMs();
-            net::start();
+            work::connect();
         }
         s_model.soak = soak::snapshot();
         const uint32_t limit = s_app.idleLimitMs(s_model);
@@ -269,9 +295,9 @@ void uiTask(void*) {
 }
 }  // namespace
 
-void post(Msg kind) {
-    const Message m = {kind, {}};
-    if (s_queue) xQueueSend(s_queue, &m, 0);
+bool post(Msg kind, ButtonEvent e) {
+    const Message m = {kind, e};
+    return s_queue && xQueueSend(s_queue, &m, 0) == pdTRUE;
 }
 
 // JSON is made of very many small blocks. Internal memory is scarce, so they go to external memory.
@@ -317,14 +343,21 @@ extern "C" void app_main() {
     s_model.crashReports = settings::crashCount();
     s_model.wifiName = settings::wifiName();
     s_model.portalName = portal::kName;
+    s_model.textSize = settings::textSize();
     readPower();
 
     net::init();
+    work::init();
     musetest::refresh();
     soak::init(boot);
     if (soak::snapshot().running) s_app.show(Screen::Soak);
     else {
-        if (boot == BootKind::PlannedWake && s_resume.magic == kResumeMagic) s_app.restore(s_resume.screen, s_resume.selected);
+        if (boot == BootKind::PlannedWake && s_resumeMagic == kResumeMagic) {
+            Place place;
+            memcpy(&place, s_resume, sizeof place);
+            s_app.restore(place);
+            if (s_app.screen() == Screen::Note) work::openNote(s_app.noteId(), s_model.textSize);
+        }
         net::start();
     }
     if (s_app.screen() == Screen::Check) act(Action::RefreshCheck);

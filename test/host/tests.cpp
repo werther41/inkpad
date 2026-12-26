@@ -2,21 +2,18 @@
 // Also saves every screen as a .pgm picture in the folder given.
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 #include "core/app.h"
 #include "core/form.h"
 #include "core/text.h"
 #include "muse/protocol.h"
 
-static int checks = 0;
-#define CHECK(x)                                                       \
-    do {                                                               \
-        checks++;                                                      \
-        if (!(x)) {                                                    \
-            fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); \
-            exit(1);                                                   \
-        }                                                              \
-    } while (0)
+#include "check.h"
+int checks = 0;
+void testNotes();
+void testSyncRandom();
+void testButtonsRandom();
 
 static std::vector<ButtonEvent> play(ButtonTracker& t, uint32_t& now, bool down, uint32_t ms) {
     std::vector<ButtonEvent> out;
@@ -248,6 +245,10 @@ static void testMuse() {
     CHECK(urlEscape("a-1 &b=?") == "a-1%20%26b%3D%3F");
 }
 
+static const char* const kTodos =
+    "# Home\n- [ ] Reply to the landlord\n- [ ] Book dentist for January\n- [x] Buy milk\n- [ ] Ask the garage about the noise when braking\n"
+    "# Work\n- [ ] Send Q1 plan to the team\n- [ ] Review lab order\n- [ ] Return library books\n";
+
 static Model sample() {
     Model m;
     m.version = "0.1.0";
@@ -257,6 +258,19 @@ static Model sample() {
     m.sdOk = m.clockOk = m.powerChipOk = true;
     m.sdTotalMb = 30436, m.sdFreeMb = 30102;
     m.portalName = "inkpad-setup", m.portalPassword = "48213907";
+    m.now = 1798323240;  // Saturday, December 26, 2026, 2:14 PM Pacific
+    m.sync.state = Sync::Done, m.sync.last = "2:10 PM";
+    m.todos = std::make_shared<std::vector<notes::Todo>>(notes::parseTodos(kTodos));
+    auto l = std::make_shared<notes::Library>();
+    const struct { const char *path, *excerpt; int hours; } all[] = {
+        {"Projects/Kitchen shelf plan.md", "Two oak shelves above the counter", 0}, {"Inbox/Voice note: garden ideas for spring.md", "Put the tomatoes along the south fence", 3},
+        {"Travel/Trip packing list.md", "Passport, chargers", 26}, {"Recipes/Sourdough schedule.md", "Feed it the evening before", 70},
+        {"Projects/Bike repair log.md", "Replaced the rear brake pads", 95}, {"Projects/Photo backup.md", "Copy the old laptop first", 170},
+        {"Projects/Garden beds.md", "Three raised beds by the fence", 290}, {"Projects/Desk lamp fix.md", "The switch is loose, not the bulb", 400},
+        {"Projects/Reading list.md", "Walden, then something shorter", 580}, {"Projects/Paint colors.md", "Hallway: warm white", 680},
+        {"Projects/Old/Attic.md", "Boxes to sort", 9000}, {"Projects/Shed.md", "New roof felt", 9500}, {"Loose note.md", "", 9900}};
+    for (const auto& n : all) l->notes.push_back({static_cast<int64_t>(l->notes.size() + 1), n.path, (m.now - n.hours * 3600LL - 540) * 1000, 1, 1, n.excerpt});
+    m.library = l;
     return m;
 }
 
@@ -267,18 +281,50 @@ static void testApp() {
     Model m = sample();
     App a;
     CHECK(a.onButton(tap(Button::Up), m) == Action::None && a.selected() == 0);
-    a.onButton(tap(Button::Down), m);
+    for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
+    CHECK(a.selected() == 3 && a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Setup);
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::SyncNow);
+    for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
+    a.onButton(tap(Button::Middle), m);
+    CHECK(a.screen() == Screen::Tools);
+    for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
     CHECK(a.onButton(tap(Button::Middle), m) == Action::RefreshCheck && a.screen() == Screen::Check);
     CHECK(a.onButton(tap(Button::Power), m) == Action::None);  // only counted here
     a.onButton(hold(Button::Middle), m);
-    CHECK(a.screen() == Screen::Home && a.selected() == 1);
+    CHECK(a.screen() == Screen::Tools && a.selected() == 2);
     CHECK(a.onButton(tap(Button::Power), m) == Action::Sleep);
     a.onButton(hold(Button::Power), m);
     CHECK(a.screen() == Screen::PowerMenu && a.selected() == 0);  // Cancel is the default
-    CHECK(a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Home && a.selected() == 1);
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Tools && a.selected() == 2);
     a.onButton(hold(Button::Power), m);
     a.onButton(tap(Button::Down), m);
     CHECK(a.onButton(tap(Button::Middle), m) == Action::PowerOff);
+
+    App t;  // text size: saved when leaving
+    t.show(Screen::Setup);
+    t.onButton(tap(Button::Down), m);
+    CHECK(t.onButton(tap(Button::Middle), m) == Action::StartPortal);
+    t.onButton(tap(Button::Down), m);
+    t.onButton(tap(Button::Middle), m);
+    t.onButton(tap(Button::Down), m);
+    CHECK(t.onButton(hold(Button::Middle), m) == Action::SaveTextSize && t.textSize() == 2);
+
+    // A todo keeps its place on the screen after ticking, until the list is left.
+    App d;
+    d.show(Screen::Todos);
+    d.onButton(tap(Button::Down), m);
+    CHECK(d.onButton(tap(Button::Middle), m) == Action::TickTodo && d.todoLine() == "- [ ] Book dentist for January");
+    notes::TodoFile f;
+    f.base = kTodos;
+    CHECK(f.toggle(d.todoLine()));
+    m.todos = std::make_shared<std::vector<notes::Todo>>(notes::parseTodos("- [ ] New at the top\n" + f.shown()));
+    CHECK(d.onButton(tap(Button::Middle), m) == Action::TickTodo && d.todoLine() == "- [x] Book dentist for January");
+    d.show(Screen::Home);
+    d.show(Screen::Todos);
+    d.onButton(tap(Button::Down), m);
+    d.onButton(tap(Button::Down), m);
+    CHECK(d.onButton(tap(Button::Middle), m) == Action::TickTodo && d.todoLine() == "- [ ] Ask the garage about the noise when braking");
+    m = sample();
 
     App s;
     s.show(Screen::Soak);
@@ -293,12 +339,19 @@ static void testApp() {
     CHECK(s.onButton(hold(Button::Middle), m) == Action::StopSoak);
 
     App r;
-    r.restore(200, 9);
+    Place p;
+    p.screen = 200, p.home = 9;
+    r.restore(p);
     CHECK(r.screen() == Screen::Home && r.selected() == 0);
-    r.restore(static_cast<uint8_t>(Screen::PoweredOff), 0);
+    p.screen = static_cast<uint8_t>(Screen::PoweredOff), p.from = static_cast<uint8_t>(Screen::Notes);
+    r.restore(p);
     CHECK(r.screen() == Screen::Home);
-    r.restore(static_cast<uint8_t>(Screen::Setup), 3);
-    CHECK(r.screen() == Screen::Setup);
+    p.screen = static_cast<uint8_t>(Screen::Note), p.note = 3, p.page = 4;
+    r.restore(p);
+    CHECK(r.screen() == Screen::Note && r.noteId() == 3 && r.idleLimitMs(sample()) == 15 * 60 * 1000);
+    Model syncing = sample();
+    syncing.sync.state = Sync::Running;
+    CHECK(App().idleLimitMs(syncing) == 45 * 60 * 1000 && App().idleLimitMs(sample()) == 5 * 60 * 1000);
 }
 
 static void testMuseScreen() {
@@ -340,6 +393,43 @@ static void pictures(const std::string& dir) {
     Model m = sample();
     App a;
     save(dir, "1-home", a, m);
+    a.show(Screen::Todos);
+    a.onButton(tap(Button::Down), m);
+    a.onButton(tap(Button::Middle), m);
+    notes::TodoFile f;
+    f.base = kTodos;
+    f.toggle(a.todoLine());
+    m.todos = std::make_shared<std::vector<notes::Todo>>(notes::parseTodos(f.shown()));
+    m.sync.waiting = 1;
+    save(dir, "21-todos", a, m);
+    m.todos = std::make_shared<std::vector<notes::Todo>>(notes::parseTodos("- [ ] Twice\n- [ ] Twice\n"));
+    a.onButton(tap(Button::Middle), m);
+    save(dir, "22-todo-twice", a, m);
+    m = sample();
+    a.show(Screen::Notes);
+    save(dir, "23-notes", a, m);
+    for (int i = 0; i < 6; i++) a.onButton(tap(Button::Down), m);
+    a.onButton(tap(Button::Middle), m);
+    save(dir, "24-folder", a, m);
+    a.onButton(tap(Button::Middle), m);
+    save(dir, "25-note-opening", a, m);
+    m.doc = layoutNote(a.noteId(), "Projects/Kitchen shelf plan.md", "Changed today, 2:05 PM",
+                       "Two oak shelves above the **counter**, deep enough for dinner plates.\n\n## Measurements\n- Wall space is 118 cm wide\n- Leave 40 cm above the "
+                       "counter\n\n## To buy\n- [x] Oak boards\n- [ ] Four brackets\n- [ ] Wall anchors\n\n> Check for pipes before drilling near the sink.\n\n1. Measure\n2. Drill\n\nDone.\n\nMore on the next page, once this one is full.", 1);
+    save(dir, "26-note", a, m);
+    a = App();
+    a.show(Screen::Tools);
+    save(dir, "27-tools", a, m);
+    a.show(Screen::NavTest);
+    save(dir, "28-screen-test", a, m);
+    m.nav = {false, 5000, 5000, 743, 0, 12, ""};
+    save(dir, "29-screen-test-passed", a, m);
+    m.sync = {Sync::NotSetUp, "", "", 0, 0, 0, ""};
+    m.library = std::make_shared<notes::Library>();
+    m.todos = std::make_shared<std::vector<notes::Todo>>();
+    a.show(Screen::Home);
+    save(dir, "30-home-not-set-up", a, m);
+    m = sample();
     a.show(Screen::Soak);
     save(dir, "2-test-start", a, m);
     soakStart(m.soak, 0);
@@ -396,14 +486,23 @@ static void pictures(const std::string& dir) {
 }
 
 int main(int argc, char** argv) {
-    testButtons();
-    testText();
-    testForm();
-    testSoak();
-    testRefresh();
-    testApp();
-    testMuse();
-    testMuseScreen();
-    if (argc > 1) pictures(argv[1]);
+    setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
+    tzset();
+    // The slow groups can run beside each other: tests FOLDER basic | sync | buttons. All of them without a name.
+    const std::string group = argc > 2 ? argv[2] : "";
+    if (group.empty() || group == "sync") testSyncRandom();
+    if (group.empty() || group == "buttons") testButtonsRandom();
+    if (group.empty() || group == "basic") {
+        testButtons();
+        testText();
+        testForm();
+        testSoak();
+        testRefresh();
+        testApp();
+        testMuse();
+        testMuseScreen();
+        testNotes();
+        if (argc > 1) pictures(argv[1]);
+    }
     printf("All %d checks passed\n", checks);
 }

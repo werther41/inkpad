@@ -1,4 +1,5 @@
 #include "board/board.h"
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -15,6 +16,8 @@ namespace {
 constexpr const char* TAG = "sd";
 std::recursive_mutex s_mutex;
 sdmmc_card_t* s_card;
+std::atomic<bool> s_mounted{false};
+bool s_closed;
 using Lock = std::lock_guard<std::recursive_mutex>;
 
 bool writeAll(FILE* f, const void* p, size_t n) {
@@ -26,6 +29,7 @@ bool writeAll(FILE* f, const void* p, size_t n) {
 bool sd::mount() {
     Lock lock(s_mutex);
     if (s_card) return true;
+    if (s_closed) return false;
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
     slot.width = 4;
@@ -47,6 +51,8 @@ bool sd::mount() {
     }
     mkdir("/sd/inkpad", 0775);
     mkdir("/sd/inkpad/logs", 0775);
+    mkdir("/sd/inkpad/notes", 0775);
+    s_mounted = true;
     return true;
 }
 
@@ -54,11 +60,54 @@ void sd::unmount() {
     Lock lock(s_mutex);
     if (s_card) esp_vfs_fat_sdcard_unmount(kRoot, s_card);
     s_card = nullptr;
+    s_mounted = false;
 }
 
-bool sd::mounted() {
+void sd::close() {
     Lock lock(s_mutex);
-    return s_card;
+    s_closed = true;
+    unmount();
+}
+
+bool sd::mounted() { return s_mounted; }
+
+bool sd::read(const std::string& path, std::string& out) {
+    Lock lock(s_mutex);
+    out.clear();
+    if (!mount()) return false;
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) f = fopen((path + ".tmp").c_str(), "rb");  // the power went between removing the old file and renaming the new one
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    rewind(f);
+    bool ok = size >= 0 && size <= 4 * 1024 * 1024;
+    if (ok) {
+        out.resize(size);
+        ok = fread(out.data(), 1, size, f) == static_cast<size_t>(size);
+    }
+    fclose(f);
+    if (!ok) out.clear();
+    return ok;
+}
+
+bool sd::write(const std::string& path, const std::string& data) {
+    Lock lock(s_mutex);
+    if (!mount()) return false;
+    const std::string temporary = path + ".tmp";
+    FILE* f = fopen(temporary.c_str(), "wb");
+    if (!f || !writeAll(f, data.data(), data.size())) {
+        ESP_LOGW(TAG, "write failed, will look for the card again");
+        unmount();
+        return false;
+    }
+    unlink(path.c_str());
+    return rename(temporary.c_str(), path.c_str()) == 0;
+}
+
+void sd::remove(const std::string& path) {
+    Lock lock(s_mutex);
+    if (mount()) unlink(path.c_str());
 }
 
 bool sd::space(int* totalMb, int* freeMb) {

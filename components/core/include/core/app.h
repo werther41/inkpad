@@ -1,11 +1,18 @@
 #pragma once
+#include <ctime>
+#include <memory>
 #include <string>
+#include <vector>
 #include "core/buttons.h"
 #include "core/canvas.h"
+#include "core/document.h"
 #include "core/soak.h"
+#include "notes/library.h"
+#include "notes/todo.h"
 
 enum class Wifi { NotSetUp, Off, Connecting, Connected, Failed };
-enum class Portal { Off, Open, Failed };
+enum class Portal { Off, Opening, Open, Failed };
+enum class Sync { NotSetUp, Idle, Running, Done, Failed };
 enum class MusePhase { NoToken, NotPaired, Ready, Pairing, Confirm, Saving, Testing, Stopping, Answered };
 
 struct MuseState {
@@ -15,6 +22,21 @@ struct MuseState {
     int seconds = 0;                       // how long the answer took
     int freeBeforeKb = 0, freeLowKb = 0;   // internal memory
     bool busy() const { return phase >= MusePhase::Pairing && phase <= MusePhase::Stopping; }
+};
+
+struct SyncInfo {
+    Sync state = Sync::NotSetUp;
+    std::string error, notice;
+    int waiting = 0;          // ticks not sent yet
+    int done = 0, total = 0;  // notes to fetch in this sync
+    std::string last;         // "2:10 PM", empty if not since it was switched on
+};
+
+// Presses buttons by itself, thousands of times, to find screens that stop responding.
+struct NavTest {
+    bool running = false;
+    int presses = 0, target = 0, slowestMs = 0, stuck = 0, syncs = 0;
+    std::string stuckOn;
 };
 
 // Everything the screens show that comes from the outside.
@@ -34,10 +56,34 @@ struct Model {
     std::string portalName, portalPassword;
     SoakRecord soak;
     MuseState muse;
+    SyncInfo sync;
+    NavTest nav;
+    time_t now = 0;  // 0 if the clock isn't set
+    int textSize = 1;
+    std::shared_ptr<const notes::Library> library;          // null until read from the card
+    std::shared_ptr<const std::vector<notes::Todo>> todos;  // null until read from the card
+    std::shared_ptr<const Document> doc;                    // the note opened last
+    int64_t docFailed = 0;                                  // a note that couldn't be opened
 };
 
-enum class Screen : uint8_t { Home, Soak, Check, TextSizes, Muse, Setup, PowerMenu, Standby, PoweredOff, BatteryEmpty };
-enum class Action { None, Sleep, PowerOff, StartPortal, StopPortal, StartSoak, StopSoak, RefreshCheck, MusePair, MuseConfirm, MuseTest, MuseCancel };
+enum class Screen : uint8_t {
+    Home, Todos, Notes, Folder, Note, Muse, Setup, Tools, Soak, NavTest, Check, TextSizes,  // those up to here can be returned to
+    PowerMenu, Standby, PoweredOff, BatteryEmpty
+};
+const char* screenName(Screen s);
+std::string changedText(int64_t ms, time_t now);  // "Changed today, 2:05 PM"
+enum class Action {
+    None, Sleep, PowerOff, StartPortal, StopPortal, StartSoak, StopSoak, StartNavTest, StopNavTest, RefreshCheck,
+    MusePair, MuseConfirm, MuseTest, MuseCancel, OpenNote, TickTodo, SyncNow, SaveTextSize
+};
+
+// Where the person is. Plain data, because it is kept through sleep.
+struct Place {
+    uint8_t screen = 0, from = 0;
+    int16_t home = 0, setup = 0, tools = 0, list = 0, folderSel = 0, page = 0;
+    int64_t note = 0;
+    char folder[120] = {};
+};
 
 class App {
 public:
@@ -45,18 +91,33 @@ public:
     void render(Canvas& c, const Model& m) const;
     Screen screen() const { return screen_; }
     int selected() const { return sel_; }
+    int64_t noteId() const { return note_; }               // for OpenNote
+    const std::string& todoLine() const { return tick_; }  // for TickTodo
+    int textSize() const { return size_; }                 // for SaveTextSize
+    void say(const std::string& s) { message_ = s; }       // shown until the next press
     void show(Screen s);
-    void restore(uint8_t screen, uint8_t selected);  // after waking; ignores nonsense
-    uint32_t idleLimitMs(const Model& m) const;      // 0 = stay awake
+    Place place() const;
+    void restore(const Place& p);                // after waking; ignores nonsense
+    uint32_t idleLimitMs(const Model& m) const;  // 0 = stay awake
 
 private:
-    Screen screen_ = Screen::Home, before_ = Screen::Home;
-    int sel_ = 0, homeSel_ = 0, beforeSel_ = 0;
-    int size_ = 1;
+    Screen screen_ = Screen::Home, before_ = Screen::Home, from_ = Screen::Notes;
+    int sel_ = 0, homeSel_ = 0, setupSel_ = 0, toolsSel_ = 0, listSel_ = 0, folderSel_ = 0, beforeSel_ = 0;
+    int size_ = 1, page_ = 0;
+    int64_t note_ = 0;
+    std::string folder_, tick_, message_;
+    std::string todoKey_;             // the selected todo, which can move when the file changes
+    std::vector<std::string> kept_;   // ticked during this visit, so still shown
     bool bootHeld_ = false;
     int presses_[static_cast<int>(Button::Count)] = {};
     Action select(const Model& m);
     Action back(const Model& m);
+    Action open(int64_t id, Screen from);
+    void move(int step, const Model& m);
+    std::vector<int> visibleTodos(const Model& m) const;
+    int todoIndex(const Model& m, const std::vector<int>& visible) const;
+    void drawTodos(Canvas& c, const Model& m) const;
+    void drawNote(Canvas& c, const Model& m) const;
 };
 
 // Decides between a quick update and a full, flashing one that clears ghosting.

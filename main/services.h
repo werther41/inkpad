@@ -7,8 +7,13 @@
 #include "muse/protocol.h"
 
 // Messages to the main (screen) task.
-enum class Msg : uint8_t { Button, Changed, SoakFrame, SoakSleep };
-void post(Msg m);  // safe from any task; drops the message if the queue is full
+enum class Msg : uint8_t { Button, TestButton, Changed, SoakFrame, SoakSleep };
+bool post(Msg m, ButtonEvent e = {});  // safe from any task; drops the message if the queue is full
+
+struct NotesSettings {
+    std::string url, vault, token, folders, todoPath;
+    bool complete() const { return !url.empty() && !vault.empty() && !token.empty(); }
+};
 
 // Values kept in internal flash.
 namespace settings {
@@ -28,6 +33,10 @@ bool saveMuseToken(const std::string& token);
 bool loadMuse(muse::Tokens& out);  // the sign-in made by pairing; false if not paired
 bool saveMuse(const muse::Tokens& t);
 bool forgetMuse();
+NotesSettings notes();
+bool saveNotes(const NotesSettings& s);
+int textSize();
+void saveTextSize(int size);
 }  // namespace settings
 
 namespace net {
@@ -61,6 +70,39 @@ void watchTask();                    // include the calling task in lowestStack(
 void unwatchTask();
 uint32_t lowestStack();
 }  // namespace diag
+
+// Everything slow happens here, on two tasks of its own, so the screen and buttons never wait for the card or the network.
+namespace work {
+struct View {  // what the screens show; copied quickly
+    std::shared_ptr<const notes::Library> library;
+    std::shared_ptr<const std::vector<notes::Todo>> todos;
+    std::shared_ptr<const Document> doc;
+    int64_t docFailed = 0;
+    SyncInfo sync;
+    Portal portal = Portal::Off;
+    int sdTotalMb = 0, sdFreeMb = 0;
+    int syncs = 0;  // finished since it was switched on
+};
+void init();
+View view();
+void openNote(int64_t id, int textSize);
+bool toggleTodo(const std::string& line);  // shown at once, saved and sent in the background
+void syncNow();
+void openPortal();
+void closePortal();       // and goes back to Wi-Fi
+void settingsChanged();   // after the setup page was used
+void connect();
+void checkCard();
+void saveTextSize(int size);
+}  // namespace work
+
+// Presses buttons by itself; see NavTest.
+namespace navtest {
+void start();
+void stop();
+NavTest snapshot();
+void answered(Screen s);  // the main task calls this after drawing the result of a press
+}  // namespace navtest
 
 // The Muse connection test. Runs in the background; the screen follows snapshot().
 namespace musetest {

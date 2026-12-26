@@ -41,9 +41,14 @@ namespace sd {
 constexpr const char* kRoot = "/sd";
 bool mount();  // true if mounted, trying again if needed
 void unmount();
-bool mounted();
+void close();    // unmounts and stays that way, before sleep or power off
+bool mounted();  // never waits
 bool space(int* totalMb, int* freeMb);
 bool append(const std::string& path, const std::string& text);
+bool read(const std::string& path, std::string& out);
+// Replaces the file as a whole: after a power cut there is either the old or the new one.
+bool write(const std::string& path, const std::string& data);
+void remove(const std::string& path);
 // Writes, reads back and removes a test file.
 esp_err_t selfTest(uint32_t seed);
 }  // namespace sd

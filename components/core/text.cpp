@@ -31,11 +31,16 @@ int textWidth(const std::string& s, const Font& f) {
 std::vector<std::string> wrapText(const std::string& s, const Font& f, int width) {
     std::vector<std::string> lines;
     std::string line;
-    size_t pos = 0;
-    while (pos < s.size()) {
+    int used = 0;
+    const int space = textWidth(" ", f);
+    const auto finish = [&] {
+        lines.push_back(line);
+        line.clear();
+        used = 0;
+    };
+    for (size_t pos = 0; pos < s.size();) {
         if (s[pos] == '\n') {
-            lines.push_back(line);
-            line.clear();
+            finish();
             pos++;
             continue;
         }
@@ -43,31 +48,25 @@ std::vector<std::string> wrapText(const std::string& s, const Font& f, int width
             pos++;
             continue;
         }
-        size_t end = s.find_first_of(" \n", pos);
-        if (end == std::string::npos) end = s.size();
-        std::string word = s.substr(pos, end - pos);
-        pos = end;
+        // Measure the word only as far as a line can hold, so a huge one costs no more than a normal one.
+        const size_t start = pos;
+        int w = 0;
+        while (pos < s.size() && s[pos] != ' ' && s[pos] != '\n') {
+            size_t next = pos;
+            const Glyph* g = f.find(nextChar(s, next));
+            const int a = g ? g->advance : 0;
+            if (pos > start && w + a > width) break;  // too wide for any line: split here
+            w += a;
+            pos = next;
+        }
+        if (!line.empty() && used + space + w > width) finish();
         if (!line.empty()) {
-            if (textWidth(line + " " + word, f) <= width) {
-                line += " " + word;
-                continue;
-            }
-            lines.push_back(line);
-            line.clear();
+            line += ' ';
+            used += space;
         }
-        // A word wider than the line is split, always taking at least one character.
-        while (textWidth(word, f) > width) {
-            size_t cut = 0, next = 0;
-            while (next < word.size()) {
-                nextChar(word, next);
-                if (cut && textWidth(word.substr(0, next), f) > width) break;
-                cut = next;
-            }
-            if (cut >= word.size()) break;
-            lines.push_back(word.substr(0, cut));
-            word.erase(0, cut);
-        }
-        line = word;
+        line.append(s, start, pos - start);
+        used += w;
+        if (pos < s.size() && s[pos] != ' ' && s[pos] != '\n') finish();  // the rest of a split word
     }
     if (!line.empty() || lines.empty()) lines.push_back(line);
     return lines;
