@@ -3,7 +3,8 @@
 Personal firmware for the Waveshare ESP32-S3-ePaper-3.97. The plan and decisions are in
 [docs/plan.md](docs/plan.md).
 
-**Now: step 1.** Screen, buttons, SD card, Wi-Fi setup, sleep, power off, and a 24-hour stability test.
+**Now: step 2**, a Muse connection test ([docs/muse.md](docs/muse.md)), on top of step 1: screen, buttons, SD card,
+Wi-Fi setup, sleep, power off, and a stability test.
 
 ## Build and test
 
@@ -20,7 +21,9 @@ Personal firmware for the Waveshare ESP32-S3-ePaper-3.97. The plan and decisions
 |---|---|
 | `components/core` | Screens, text, button timing, test rules. No hardware, runs on the Mac. |
 | `components/board` | Drivers: screen, power chip, clock, SD card. |
-| `main` | Wi-Fi, setup page, settings, crash reports, stability test, main loop. |
+| `components/muse` | Messages to and from Muse. No hardware. |
+| `components/noise_core`, `secure_random`, `mg_link_setup`, `cjson` | Copied libraries, see docs/muse.md. |
+| `main` | Wi-Fi, Muse, setup page, settings, crash reports, stability test, main loop. |
 | `tools` | Font and mockup generators, serial logger. |
 
 ## On the SD card
@@ -36,3 +39,4 @@ inkpad never formats the card.
 
 Atkinson Hyperlegible Next, Braille Institute, SIL OFL 1.1 (`assets/fonts/OFL.txt`).
 Screen commands follow the Muse gadget SDK's `epd_ssd1677.c`, MIT, (c) 2026 JoJang2u and limengdu.
+Muse encryption and pairing libraries: Muse Gadget SDK, (c) Meta Platforms, Apache-2.0. cJSON, MIT.

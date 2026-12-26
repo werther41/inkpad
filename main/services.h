@@ -4,6 +4,7 @@
 #include <vector>
 #include "core/app.h"
 #include "core/soak.h"
+#include "muse/protocol.h"
 
 // Messages to the main (screen) task.
 enum class Msg : uint8_t { Button, Changed, SoakFrame, SoakSleep };
@@ -22,6 +23,11 @@ SoakRecord loadSoak();
 bool saveSoak(const SoakRecord& r);
 int crashCount();
 void addCrash();
+std::string museToken();  // the gadget token from gadgets.muse.ai
+bool saveMuseToken(const std::string& token);
+bool loadMuse(muse::Tokens& out);  // the sign-in made by pairing; false if not paired
+bool saveMuse(const muse::Tokens& t);
+bool forgetMuse();
 }  // namespace settings
 
 namespace net {
@@ -55,6 +61,17 @@ void watchTask();                    // include the calling task in lowestStack(
 void unwatchTask();
 uint32_t lowestStack();
 }  // namespace diag
+
+// The Muse connection test. Runs in the background; the screen follows snapshot().
+namespace musetest {
+void refresh();  // looks again at what is set up
+MuseState snapshot();
+void pair();
+void confirm();
+void test();
+void cancel();
+void stop(bool forSleep);  // main task only. Before sleep it only waits for what must not be cut off.
+}  // namespace musetest
 
 namespace soak {
 void init(BootKind kind);   // carries on if a test was running

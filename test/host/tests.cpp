@@ -6,6 +6,7 @@
 #include "core/app.h"
 #include "core/form.h"
 #include "core/text.h"
+#include "muse/protocol.h"
 
 static int checks = 0;
 #define CHECK(x)                                                       \
@@ -145,6 +146,108 @@ static void testRefresh() {
     CHECK(p.needsFull(false));
 }
 
+static bool feed(muse::Turn& t, const std::string& s, uint32_t now, size_t step = 7) {
+    for (size_t i = 0; i < s.size(); i += step) {
+        const std::string part = s.substr(i, step);
+        if (!t.feed(reinterpret_cast<const uint8_t*>(part.data()), part.size(), now)) return false;
+    }
+    return true;
+}
+
+static std::string event(const char* name, const std::string& payload) {
+    return std::string("{\"type\":\"event\",\"event\":\"") + name + "\",\"payload\":{" + payload + "}}\n";
+}
+
+static void testMuse() {
+    using namespace muse;
+    Vm vm;
+    CHECK(parseVmList("nonsense", vm) == VmList::Bad && parseVmList("[]", vm) == VmList::Bad);
+    CHECK(parseVmList(R"({"vm_list":[]})", vm) == VmList::Empty);
+    CHECK(parseVmList(R"({"vm_list":[{"vm_id":"a","vm_auth_token":""},{"vm_id":"b","vm_auth_token":"t\r\nX: y"}]})", vm) == VmList::Empty);
+    CHECK(parseVmList(R"({"vm_list":[{"vm_id":"a","vm_auth_token":"ta"},{"vm_id":"b","vm_auth_token":"tb","default":true}]})", vm) == VmList::Ok);
+    CHECK(vm.id == "b" && vm.token == "tb");
+    CHECK(parseVmList(R"({"vm_list":[7,{"vm_url":"wss://abc-1.example.com/","vm_auth_token":"t"}]})", vm) == VmList::Ok && vm.id == "abc-1");
+
+    Tokens t{"gadget-1a2b3c", "old", "older"}, u;
+    CHECK(!parseTokens(R"({"access_token":"new"})", t) && t.access == "old");  // half a pair must not replace a good one
+    CHECK(parseTokens(R"({"payload":{"access_token":"new","refresh_token":"hatch_refresh:r2"}})", t));
+    CHECK(refreshHeader(t.refresh) == "Bearer hatch_refresh:r2" && refreshHeader("r3") == "Bearer hatch_refresh:r3");
+    CHECK(unpackTokens(packTokens(t), u) && u.node == t.node && u.access == "new" && u.refresh == t.refresh);
+    CHECK(!unpackTokens("", u) && !unpackTokens("a\nb", u) && !unpackTokens("a\n\nc", u));
+    CHECK(validGadgetToken("mgst_abcDEF123") && !validGadgetToken("mgst_") && !validGadgetToken("mgst_a b") && !validGadgetToken("abc"));
+    CHECK(refreshBody("n", "") == R"({"device_id":"n"})");
+    CHECK(chatBody("n", "say \"hi\"") == R"({"node_id":"n","message":"say \"hi\"","output_modality":"text"})");
+
+    // Control stream, one byte at a time.
+    Control c("req-1");
+    std::vector<Control::Item> items;
+    const std::string wire = withLength("") + withLength(R"({"id":"other","ok":true})") + withLength("broken{") +
+                             withLength(R"({"type":"res","id":"req-1","ok":true})") +
+                             withLength(R"({"method":"link.invoke","id":"i1","command":"x"})") + withLength(R"({"event":"link.unpaired"})");
+    for (char b : wire) CHECK(c.feed(reinterpret_cast<const uint8_t*>(&b), 1, items));
+    CHECK(items.size() == 3 && items[0].event == Control::Event::Registered && items[1].event == Control::Event::Invoke &&
+          items[1].id == "i1" && items[2].event == Control::Event::Unpaired);
+    items.clear();
+    const std::string no = withLength(R"({"id":"req-1","error":{"message":"no"}})");
+    CHECK(c.feed(reinterpret_cast<const uint8_t*>(no.data()), no.size(), items) && items[0].event == Control::Event::Rejected);
+    const uint8_t huge[] = {255, 255, 255, 127};
+    CHECK(!c.feed(huge, 4, items));
+
+    // An answer that starts before the acknowledgement, with someone else's mixed in.
+    Turn a;
+    CHECK(feed(a, event("delta.message_start", R"("message_id":"r1","reply_to_message_id":"m1","session_id":"s")"), 100));
+    CHECK(feed(a, event("delta.text_append", R"("message_id":"r1","text":"Hel")"), 100));
+    CHECK(feed(a, event("delta.text_append", R"("message_id":"x1","reply_to_message_id":"other","text":"not for us")"), 100));
+    CHECK(a.text().empty());
+    CHECK(a.acknowledge(R"({"message_id":"m1","session_id":"s"})", 200));
+    CHECK(a.text() == "Hel" && !a.complete(9000));
+    CHECK(feed(a, event("delta.text_append", R"("message_id":"x1","text":"still not for us")"), 210));
+    CHECK(feed(a, event("message.assistant", R"("message_id":"y","session_id":"elsewhere","content":"no")"), 210));
+    CHECK(feed(a, event("message.user", R"("message_id":"m1","content":"question")"), 210));
+    CHECK(feed(a, event("agent.status", R"("activity_code":"thinking","reply_to_message_id":"m1")"), 215));
+    CHECK(feed(a, event("delta.text_append", R"("message_id":"r1","text":"lo\u0007\u001b[2J")"), 220));
+    CHECK(a.text() == "Hello[2J");
+    CHECK(feed(a, event("delta.message_done", R"("message_id":"r1","display_text":"Hello there.")"), 230));
+    CHECK(a.text() == "Hello there." && !a.complete(9000));  // Muse says it is still working
+    CHECK(feed(a, event("agent.status", R"("activity_code":"idle")"), 300));
+    CHECK(!a.complete(400) && a.complete(3300));
+    CHECK(feed(a, event("task.status", R"("status":"completed","reply_to_message_id":"m1")"), 400) && a.complete(400));
+
+    Turn b;
+    CHECK(!b.acknowledge("{}", 0) && !b.acknowledge("oops", 0));
+    CHECK(b.acknowledge(R"({"result":{"message_id":"m"}})", 0));
+    CHECK(!b.complete(60000));  // silence is not an answer
+    CHECK(feed(b, "garbage\n{\"type\":\"event\"}\n[]\n", 0));
+    CHECK(feed(b, event("message.assistant", R"("id":"q","transcript":{"messages":[{"role":"user","content":[{"type":"text","text":"no"}]},{"role":"assistant","content":[{"type":"text","text":"Yes"}]}]})"), 5));
+    CHECK(b.text() == "Yes");
+    Turn e;
+    e.acknowledge(R"({"message_id":"m"})", 0);
+    feed(e, event("task.status", R"("status":"failed")"), 10);
+    CHECK(!e.complete(9000) && !e.unanswered(100) && e.unanswered(9000));
+    Turn f;
+    CHECK(!feed(f, std::string(300 * 1024, 'x'), 0, 4096));  // a line that never ends
+    Turn g;
+    bool ok = true;
+    for (int i = 0; i < 80 && ok; i++) ok = feed(g, event("agent.status", R"("activity_code":"idle")"), 0, 4096);
+    CHECK(!ok);
+
+    // WebSocket framing.
+    const uint8_t mask[4] = {1, 2, 3, 4};
+    CHECK(wsHeader(2, 5, mask).size() == 6 && wsHeader(2, 126, mask).size() == 8 && wsHeader(2, 70000, mask).size() == 14);
+    CHECK(static_cast<uint8_t>(wsHeader(2, 300, mask)[2]) == 1 && static_cast<uint8_t>(wsHeader(2, 300, mask)[3]) == 44);
+    WsFrame w;
+    std::vector<uint8_t> d = {0x82, 126, 1, 44};
+    CHECK(wsParse(d.data(), 1, 1000, w) == WsParse::NeedMore && wsParse(d.data(), 3, 1000, w) == WsParse::NeedMore);
+    CHECK(wsParse(d.data(), 4, 1000, w) == WsParse::NeedMore);
+    d.resize(304);
+    CHECK(wsParse(d.data(), 304, 1000, w) == WsParse::Ok && w.header == 4 && w.size == 300 && w.final && w.opcode == 2);
+    CHECK(wsParse(d.data(), 304, 299, w) == WsParse::Bad);
+    const uint8_t huge2[] = {0x82, 127, 255, 255, 255, 255, 255, 255, 255, 255}, masked[] = {0x82, 0x81, 0};
+    CHECK(wsParse(huge2, 10, 65536, w) == WsParse::Bad && wsParse(masked, 3, 65536, w) == WsParse::Bad);
+    CHECK(httpStatus("HTTP/1.1 101 Switching") == 101 && httpStatus("HTTP/1.1 4x1 ") == 0 && httpStatus("") == 0);
+    CHECK(urlEscape("a-1 &b=?") == "a-1%20%26b%3D%3F");
+}
+
 static Model sample() {
     Model m;
     m.version = "0.1.0";
@@ -198,6 +301,29 @@ static void testApp() {
     CHECK(r.screen() == Screen::Setup);
 }
 
+static void testMuseScreen() {
+    Model m = sample();
+    App a;
+    a.show(Screen::Muse);
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::None);  // no token yet
+    m.muse.phase = MusePhase::NotPaired;
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::MusePair);
+    m.muse.phase = MusePhase::Pairing;
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::None);
+    CHECK(a.onButton(tap(Button::Boot), m) == Action::None);
+    CHECK(a.idleLimitMs(m) == 10 * 60 * 1000);
+    m.muse.phase = MusePhase::Confirm;
+    CHECK(a.onButton(hold(Button::Middle), m) == Action::MuseCancel && a.screen() == Screen::Muse);
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::MuseConfirm);
+    m.muse.phase = MusePhase::Stopping;
+    CHECK(a.onButton(hold(Button::Middle), m) == Action::None);
+    m.muse.phase = MusePhase::Ready;
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::MuseTest);
+    a.onButton(tap(Button::Down), m);
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::MusePair && a.selected() == 0);
+    CHECK(a.onButton(hold(Button::Middle), m) == Action::None && a.screen() == Screen::Home);
+}
+
 static void save(const std::string& dir, const char* name, const App& a, const Model& m) {
     static uint8_t buf[kFrameBytes];
     Canvas c(buf);
@@ -245,6 +371,26 @@ static void pictures(const std::string& dir) {
         z.show(scr);
         save(dir, n, z, m);
     }
+    m.wifi = Wifi::Connected;
+    App u;
+    u.show(Screen::Muse);
+    save(dir, "14-muse-no-token", u, m);
+    m.muse.phase = MusePhase::NotPaired;
+    save(dir, "15-muse-not-paired", u, m);
+    m.muse.phase = MusePhase::Pairing;
+    m.muse.note = "In the Muse app, choose MuseGadget-F70518.";
+    save(dir, "16-muse-pairing", u, m);
+    m.muse.phase = MusePhase::Confirm;
+    save(dir, "17-muse-confirm", u, m);
+    m.muse.phase = MusePhase::Ready;
+    m.muse.note = "Muse didn't answer in time. Check your Muse chat on your phone, then try again.";
+    save(dir, "18-muse-failed", u, m);
+    m.muse = {MusePhase::Answered, "", "", 14, 171, 118};
+    for (int i = 0; i < 12; i++) m.muse.reply += "Hello from Muse, your inkpad is connected. ";
+    save(dir, "19-muse-answer", u, m);
+    m.muse.phase = MusePhase::Testing;
+    m.muse.note = "Waiting for the answer…";
+    save(dir, "20-muse-testing", u, m);
     App none;  // nothing known yet must still draw
     save(dir, "13-home-unknown", none, Model{});
 }
@@ -256,6 +402,8 @@ int main(int argc, char** argv) {
     testSoak();
     testRefresh();
     testApp();
+    testMuse();
+    testMuseScreen();
     if (argc > 1) pictures(argv[1]);
     printf("All %d checks passed\n", checks);
 }

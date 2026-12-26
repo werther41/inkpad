@@ -6,6 +6,16 @@
 
 enum class Wifi { NotSetUp, Off, Connecting, Connected, Failed };
 enum class Portal { Off, Open, Failed };
+enum class MusePhase { NoToken, NotPaired, Ready, Pairing, Confirm, Saving, Testing, Stopping, Answered };
+
+struct MuseState {
+    MusePhase phase = MusePhase::NoToken;
+    std::string note;   // what it is doing, or what went wrong
+    std::string reply;
+    int seconds = 0;                       // how long the answer took
+    int freeBeforeKb = 0, freeLowKb = 0;   // internal memory
+    bool busy() const { return phase >= MusePhase::Pairing && phase <= MusePhase::Stopping; }
+};
 
 // Everything the screens show that comes from the outside.
 struct Model {
@@ -23,10 +33,11 @@ struct Model {
     Portal portal = Portal::Off;
     std::string portalName, portalPassword;
     SoakRecord soak;
+    MuseState muse;
 };
 
-enum class Screen : uint8_t { Home, Soak, Check, TextSizes, Setup, PowerMenu, Standby, PoweredOff, BatteryEmpty };
-enum class Action { None, Sleep, PowerOff, StartPortal, StopPortal, StartSoak, StopSoak, RefreshCheck };
+enum class Screen : uint8_t { Home, Soak, Check, TextSizes, Muse, Setup, PowerMenu, Standby, PoweredOff, BatteryEmpty };
+enum class Action { None, Sleep, PowerOff, StartPortal, StopPortal, StartSoak, StopSoak, RefreshCheck, MusePair, MuseConfirm, MuseTest, MuseCancel };
 
 class App {
 public:

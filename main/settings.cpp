@@ -87,6 +87,38 @@ bool settings::saveSoak(const SoakRecord& r) {
     return n.ok_ && check(nvs_set_blob(n.h_, "soak", &r, sizeof r)) && check(nvs_commit(n.h_));
 }
 
+std::string settings::museToken() { return Nvs().str("muse_gadget"); }
+
+bool settings::saveMuseToken(const std::string& token) {
+    Nvs n;
+    return n.ok_ && check(nvs_set_str(n.h_, "muse_gadget", token.c_str())) && check(nvs_commit(n.h_));
+}
+
+bool settings::loadMuse(muse::Tokens& out) {
+    Nvs n;
+    size_t len = 0;
+    if (!n.ok_ || nvs_get_blob(n.h_, "muse_login", nullptr, &len) != ESP_OK || !len) return false;
+    std::string s(len, '\0');
+    return nvs_get_blob(n.h_, "muse_login", s.data(), &len) == ESP_OK && muse::unpackTokens(s, out);
+}
+
+bool settings::saveMuse(const muse::Tokens& t) {  // one blob: flash keeps either the old or the new one
+    const std::string s = muse::packTokens(t);
+    {
+        Nvs n;
+        if (!n.ok_ || !check(nvs_set_blob(n.h_, "muse_login", s.data(), s.size())) || !check(nvs_commit(n.h_))) return false;
+    }
+    muse::Tokens back;
+    return loadMuse(back) && back.node == t.node && back.access == t.access && back.refresh == t.refresh;
+}
+
+bool settings::forgetMuse() {
+    Nvs n;
+    if (!n.ok_) return false;
+    const esp_err_t err = nvs_erase_key(n.h_, "muse_login");
+    return err == ESP_ERR_NVS_NOT_FOUND || (check(err) && check(nvs_commit(n.h_)));
+}
+
 int settings::crashCount() { return Nvs().num("crashes", 0); }
 
 void settings::addCrash() {

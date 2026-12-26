@@ -40,7 +40,7 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
 ## Build order
 
 1. **Basic app and stability test** (this version)
-2. Muse connection test: does it fit in memory?
+2. Muse connection test: does it fit in memory? (Built 2026-12-26, not yet installed. See muse.md.)
 3. Notes and todos
 4. Voice notes
 5. Books

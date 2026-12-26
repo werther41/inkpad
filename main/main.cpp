@@ -114,6 +114,7 @@ void readOthers() {
     s_model.sdOk = sd::mounted();
     if (s_model.portal != Portal::Failed) s_model.portal = portal::isOpen() ? Portal::Open : Portal::Off;
     s_model.soak = soak::snapshot();
+    s_model.muse = musetest::snapshot();
 }
 
 // Draws the current screen if it changed (or if forced). Returns false on a display fault.
@@ -148,6 +149,7 @@ bool draw(bool force, bool full = false) {
 
 [[noreturn]] void standby() {
     s_resume = {kResumeMagic, static_cast<uint8_t>(s_app.screen()), static_cast<uint8_t>(s_app.selected())};
+    musetest::stop(true);
     portal::close();
     net::stop();
     diag::log("sleep, battery " + std::to_string(s_model.battery) + "% " + std::to_string(s_model.batteryMv) + " mV");
@@ -159,6 +161,7 @@ bool draw(bool force, bool full = false) {
 [[noreturn]] void powerOff(Screen last) {
     esp_task_wdt_delete(nullptr);  // waiting for the test to stop can take a while
     soak::stop(true);
+    musetest::stop(false);
     portal::close();
     net::stop();
     diag::log(last == Screen::BatteryEmpty ? "power off: battery empty" : "power off");
@@ -178,6 +181,7 @@ void act(Action a) {
         case Action::Sleep: standby();
         case Action::PowerOff: powerOff(Screen::PoweredOff);
         case Action::StartPortal:
+            musetest::stop(false);  // both need the radio to themselves
             s_model.portal = portal::open() ? Portal::Open : Portal::Failed;
             s_model.portalPassword = portal::password();
             break;
@@ -185,11 +189,18 @@ void act(Action a) {
             portal::close();
             net::start();
             break;
-        case Action::StartSoak: soak::start(); break;
+        case Action::StartSoak:
+            musetest::stop(false);
+            soak::start();
+            break;
         case Action::StopSoak: soak::stop(false); break;
         case Action::RefreshCheck:
             if (sd::mount()) sd::space(&s_model.sdTotalMb, &s_model.sdFreeMb);
             break;
+        case Action::MusePair: musetest::pair(); break;
+        case Action::MuseConfirm: musetest::confirm(); break;
+        case Action::MuseTest: musetest::test(); break;
+        case Action::MuseCancel: musetest::cancel(); break;
         case Action::None: break;
     }
 }
@@ -235,11 +246,12 @@ void uiTask(void*) {
             vTaskDelay(pdMS_TO_TICKS(1500));  // let the phone receive the answer
             portal::close();
             s_model.wifiName = settings::wifiName();
+            musetest::refresh();
             net::start();
             lastInput = lastWifi = nowMs();
         }
         const bool testing = soak::snapshot().running;
-        if (testing || net::state() != Wifi::Failed) lastWifi = nowMs();
+        if (testing || musetest::snapshot().busy() || net::state() != Wifi::Failed) lastWifi = nowMs();
         else if (nowMs() - lastWifi > kWifiRetryMs) {
             lastWifi = nowMs();
             net::start();
@@ -302,6 +314,7 @@ extern "C" void app_main() {
     readPower();
 
     net::init();
+    musetest::refresh();
     soak::init(boot);
     if (soak::snapshot().running) s_app.show(Screen::Soak);
     else {
