@@ -61,7 +61,8 @@ private:
     void line(const std::string& json, uint32_t nowMs);
     Reply* find(const std::string& id);
     std::string buf_, session_;
-    std::vector<std::string> held_;  // arrived before the acknowledgement
+    std::string held_;  // lines that arrived before the acknowledgement; one block, so it lands in external memory
+    int heldLines_ = 0;
     std::set<std::string> mine_, ignored_;
     std::vector<Reply> replies_;
     bool acked_ = false, busy_ = false, finished_ = false, overflow_ = false;

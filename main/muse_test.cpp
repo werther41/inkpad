@@ -70,12 +70,10 @@ void askTask(void*) {
         a.error = settings::wifiName().empty() ? "Set up Wi-Fi first." : "Couldn't connect to Wi-Fi.";
     } else {
         m.freeBeforeKb = freeKb();
-        heap_caps_monitor_local_minimum_free_size_start();
         const int64_t start = esp_timer_get_time();
         a = musetest::ask(kMessage, s_cancel, s_saving, note);
         m.seconds = static_cast<int>((esp_timer_get_time() - start) / 1000000);
-        m.freeLowKb = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024;
-        heap_caps_monitor_local_minimum_free_size_stop();
+        m.freeLowKb = a.freeLowKb;
     }
     // The words themselves are private and stay out of the log.
     diag::log("muse test: " + std::string(s_cancel ? "cancelled" : a.error.empty() ? "answered" : a.error) + ", " + std::to_string(m.seconds) +

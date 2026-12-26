@@ -3,6 +3,7 @@
 #include <ctime>
 #include <sys/time.h>
 #include "board/board.h"
+#include "cJSON.h"
 #include "board/pins.h"
 #include "core/app.h"
 #include "driver/rtc_io.h"
@@ -273,7 +274,12 @@ void post(Msg kind) {
     if (s_queue) xQueueSend(s_queue, &m, 0);
 }
 
+// JSON is made of very many small blocks. Internal memory is scarce, so they go to external memory.
+void* jsonAlloc(size_t n) { return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }
+
 extern "C" void app_main() {
+    cJSON_Hooks hooks = {jsonAlloc, heap_caps_free};
+    cJSON_InitHooks(&hooks);
     // Pins left over from deep sleep.
     gpio_deep_sleep_hold_dis();
     gpio_config_t amp = {};

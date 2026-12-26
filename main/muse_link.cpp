@@ -79,6 +79,32 @@ int http(const char* path, const std::string& authorization, const std::string* 
     return status;
 }
 
+// Logs the least free internal memory during each stage. Sizes only, never contents.
+class Memory {
+public:
+    explicit Memory(int& low) : low_(low) { low_ = kb(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)); }
+    ~Memory() { stage(nullptr); }
+    void stage(const char* name) {
+        if (name_) {
+            const int low = kb(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+            heap_caps_monitor_local_minimum_free_size_stop();
+            low_ = std::min(low_, low);
+            ESP_LOGI(TAG, "memory, %s: %d KB lowest, %d KB now, largest event %u bytes", name_, low,
+                     kb(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)), static_cast<unsigned>(largest_));
+        }
+        name_ = name;
+        largest_ = 0;
+        if (name_) heap_caps_monitor_local_minimum_free_size_start();
+    }
+    void event(size_t n) { largest_ = std::max(largest_, n); }
+
+private:
+    static int kb(size_t n) { return static_cast<int>(n / 1024); }
+    int& low_;
+    const char* name_ = nullptr;
+    size_t largest_ = 0;
+};
+
 class Link {
 public:
     using Handler = std::function<void(const ServiceFrameView&)>;
@@ -314,10 +340,9 @@ std::string findVm(muse::Tokens& tokens, muse::Vm& vm, bool& pairAgain, const st
     }
     return "Muse sent an answer inkpad doesn't understand.";
 }
-}  // namespace
 
-musetest::Answer musetest::ask(const std::string& message, const std::atomic<bool>& cancel, std::atomic<bool>& saving, Note note) {
-    Answer a;
+musetest::Answer converse(const std::string& message, const std::atomic<bool>& cancel, std::atomic<bool>& saving, musetest::Note note, Memory& memory) {
+    musetest::Answer a;
     muse::Tokens tokens;
     if (!settings::loadMuse(tokens)) {
         a.error = kPairAgain;
@@ -326,10 +351,12 @@ musetest::Answer musetest::ask(const std::string& message, const std::atomic<boo
     }
     muse::Vm vm;
     note(MusePhase::Saving, "Finding your Muse…");
+    memory.stage("account");
     a.error = findVm(tokens, vm, a.pairAgain, cancel, saving);
     if (!a.error.empty() || cancel) return a;
 
     note(MusePhase::Saving, "Opening a secure connection…");
+    memory.stage("connect");
     auto link = std::make_unique<Link>(cancel);
     bool refused = false;
     a.error = link->connect(vm, refused);
@@ -352,6 +379,7 @@ musetest::Answer musetest::ask(const std::string& message, const std::atomic<boo
         const bool head = f.kind == ServiceFrameKind::Response;
         if (!head && f.kind != ServiceFrameKind::BodyChunk) return;
         const ConstByteSpan data = head ? f.response.body : f.body_chunk.data;
+        memory.event(data.size());
         const bool end = head ? f.response.end_body : f.body_chunk.end_body;
         const int status = head ? static_cast<int>(f.response.status) : 0;
         if (f.stream_id == kControl) {
@@ -392,18 +420,21 @@ musetest::Answer musetest::ask(const std::string& message, const std::atomic<boo
         return unpaired ? kPairAgain : otherwise;
     };
 
+    memory.stage("register");
     if (!link->request(ServiceType::Gadget, kControl, "/api/gadget/control", "", false) ||
         !link->control(muse::registerMessage(registerId, tokens.node, esp_app_get_description()->version)) ||
         !wait(20000, [&] { return registered; })) {
         a.error = why(rejected ? "Muse didn't accept inkpad as a device." : "Muse didn't answer while connecting. Try again.");
         return a;
     }
+    memory.stage("open chat");
     // Listen first, so that no part of the answer is missed.
     if (!link->request(ServiceType::Daemon, kEvents, "/chat/subscribe", "{}", true) ||
         !wait(20000, [&] { return eventsStatus != 0; }) || eventsStatus < 200 || eventsStatus > 299) {
         a.error = why("Muse didn't open the chat. Try again.");
         return a;
     }
+    memory.stage("answer");
     note(MusePhase::Testing, "Message sent. Waiting for the answer…");
     if (!link->request(ServiceType::Daemon, kChat, "/chat/stream", muse::chatBody(tokens.node, message), true) ||
         !wait(60000, [&] { return acked; })) {
@@ -416,5 +447,17 @@ musetest::Answer musetest::ask(const std::string& message, const std::atomic<boo
         a.error = why(lost ? "The connection dropped while Muse was answering. The answer should be in your Muse chat."
                            : "Muse didn't answer in time. Check your Muse chat on your phone, then try again.");
     }
+    return a;
+}
+}  // namespace
+
+musetest::Answer musetest::ask(const std::string& message, const std::atomic<bool>& cancel, std::atomic<bool>& saving, Note note) {
+    int low = 0;
+    Answer a;
+    {
+        Memory memory(low);
+        a = converse(message, cancel, saving, note, memory);
+    }
+    a.freeLowKb = low;
     return a;
 }

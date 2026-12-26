@@ -16,6 +16,7 @@ struct Answer {
     std::string error;  // empty: worked
     std::string text;
     bool pairAgain = false;
+    int freeLowKb = 0;  // least free internal memory at any moment
 };
 // `saving` is true while a new sign-in is being fetched and stored: don't cut the power then.
 Answer ask(const std::string& message, const std::atomic<bool>& cancel, std::atomic<bool>& saving, Note note);

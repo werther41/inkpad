@@ -210,9 +210,9 @@ bool Turn::acknowledge(const std::string& json, uint32_t nowMs) {
     session_ = str(j, "session_id");
     acked_ = true;
     last_ = nowMs;
-    const std::vector<std::string> held = std::move(held_);
+    const std::string held = std::move(held_);
     held_.clear();
-    for (const auto& l : held) line(l, nowMs);
+    for (size_t from = 0, end; (end = held.find('\n', from)) != std::string::npos; from = end + 1) line(held.substr(from, end - from), nowMs);
     return true;
 }
 
@@ -225,10 +225,11 @@ void Turn::line(const std::string& json, uint32_t nowMs) {
     const bool done = name == "delta.message_done", whole = name == "message.assistant", append = name == "delta.text_append";
     if (!status && !done && !whole && !append && name != "delta.message_start") return;
     if (!acked_) {
-        size_t total = json.size();
-        for (const auto& h : held_) total += h.size();
-        if (held_.size() >= 64 || total > kMaxHeldBytes) overflow_ = true;
-        else held_.push_back(json);
+        if (heldLines_ >= 64 || held_.size() + json.size() > kMaxHeldBytes) overflow_ = true;
+        else {
+            held_ += json + '\n';
+            heldLines_++;
+        }
         return;
     }
     const std::string session = either(str(p, "session_id"), str(root.get(), "session_id"));
