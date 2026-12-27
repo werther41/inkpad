@@ -186,8 +186,9 @@ static void testMuse() {
     CHECK(chatBody("n", "say \"hi\"") == R"({"node_id":"n","message":"say \"hi\"","output_modality":"text"})");
 
     Vm said;
-    CHECK(parseVmList(R"({"vm_list":[{"vm_id":"v","vm_auth_token":"secret","vm_name":"Home","vm_status":"asleep","owner_id":"abc","status_token":"hidden","ready":false,"status_url":"https://x"}]})", said) == VmList::Ok);
-    CHECK(said.about == "vm_id, vm_auth_token, vm_name, vm_status=asleep, owner_id, status_token, ready=no, status_url");
+    CHECK(parseVmList(R"({"vm_list":[{"vm_id":"v","vm_auth_token":"secret","vm_name":"Home","vm_state":"SUSPENDED","owner_id":"abc","status_token":"hidden","ready":false,"status_url":"https://x"}]})", said) == VmList::Ok);
+    CHECK(said.asleep && !vm.asleep);
+    CHECK(said.about == "vm_id, vm_auth_token, vm_name, vm_state=SUSPENDED, owner_id, status_token, ready=no, status_url");
     const std::string health = invokeAnswer("i", "device.health", {}), guide = invokeAnswer("i", "device.guide", {});
     CHECK(health == R"({"method":"link.result","id":"i","ok":true,"payload":{"battery_percent":null,"battery_mv":null,"charging":false,"usb_power":false}})");
     CHECK(guide.find("\"ok\":true") != std::string::npos && guide.size() < 2048 && invokeAnswer("i", "display.draw", {}).find("\"ok\":false") != std::string::npos);
@@ -643,7 +644,7 @@ static void pictures(const std::string& dir) {
     m.muse.phase = MusePhase::Confirm;
     save(dir, "17-muse-confirm", u, m);
     m.muse.phase = MusePhase::Off;
-    m.muse.note = "Muse is still asleep. Open the Muse app, then try again.";
+    m.muse.note = "Muse isn't answering. Try again later.";
     m.muse.failed = true;
     save(dir, "18-muse-failed", u, m);
     m.muse = {};
@@ -658,10 +659,10 @@ static void pictures(const std::string& dir) {
     save(dir, "47-muse-older", u, m);
     u.onButton(tap(Button::Down), m);
     m.muse.talk.push_back(layoutTalk(3, "(a spoken message)", "", "", 1));
-    m.muse.phase = MusePhase::Waking, m.muse.waiting = true;
+    m.muse.phase = MusePhase::Waking, m.muse.waiting = true, m.muse.note = "Muse is asleep. Open the Muse app on your phone to wake it.";
     save(dir, "20-muse-waking", u, m);
     m.muse.talk.back() = layoutTalk(3, "(a spoken message)", "", "The connection dropped while Muse was answering. Look in the Muse app on your phone.", 1);
-    m.muse.phase = MusePhase::Online, m.muse.waiting = false, m.muse.failed = true;
+    m.muse.phase = MusePhase::Online, m.muse.waiting = false, m.muse.failed = true, m.muse.note.clear();
     save(dir, "48-muse-error", u, m);
     u.onButton(tap(Button::Middle), m);
     save(dir, "49-muse-menu", u, m);

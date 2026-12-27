@@ -10,7 +10,8 @@ namespace muse {
 
 struct Vm {  // the computer Muse runs on for this account
     std::string id, token;
-    std::string about;  // what else Muse says about it, safe to log
+    bool asleep = false;  // until the Muse app is opened
+    std::string about;    // what else Muse says about it, safe to log
 };
 enum class VmList { Ok, Empty, Bad };
 VmList parseVmList(const std::string& json, Vm& out);  // the account's default one, or else the first

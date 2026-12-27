@@ -27,7 +27,7 @@ public:
     virtual bool next(Question& q) = 0;      // a question that waits. It keeps waiting until sending().
     virtual muse::Health health() = 0;
     virtual void sending() = 0;              // from here on it may have arrived, so it isn't sent again by itself
-    virtual void phase(MusePhase p) = 0;     // Connecting, Waking, Online, Sending, Thinking
+    virtual void phase(MusePhase p, const std::string& note = {}) = 0;     // Connecting, Waking, Online, Sending, Thinking
     virtual void heard(const std::string& said) = 0;
     virtual void answered(const std::string& text) = 0;
     // This question; the connection may still be fine. `part`: what had arrived of the answer.

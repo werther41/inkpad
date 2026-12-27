@@ -46,7 +46,7 @@ public:
     }
     muse::Health health() override { return {82, 3900, false, true}; }
     void sending() override { asking = true, left--, sent++; }
-    void phase(MusePhase p) override {
+    void phase(MusePhase p, const std::string& = {}) override {
         phases += static_cast<char>('0' + static_cast<int>(p));
         if (p == MusePhase::Online) online = esp_timer_get_time();
     }

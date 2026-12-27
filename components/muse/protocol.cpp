@@ -68,7 +68,7 @@ VmList parseVmList(const std::string& json, Vm& out) {
     bool found = false;
     const cJSON* e;
     cJSON_ArrayForEach(e, list) {
-        Vm vm{str(e, "vm_id"), str(e, "vm_auth_token"), ""};
+        Vm vm{str(e, "vm_id"), str(e, "vm_auth_token"), str(e, "vm_state") == "SUSPENDED", ""};
         if (vm.id.empty()) {  // the first part of its address
             const std::string url = either(str(e, "vm_ws_url"), str(e, "vm_url"));
             const size_t from = url.find("://"), dot = url.find('.', from == std::string::npos ? 0 : from);

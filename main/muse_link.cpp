@@ -394,6 +394,7 @@ private:
     // Muse runs on a computer of its own, which seems to sleep when it isn't used: it answers 502 at first.
     std::string open(bool& pairAgain) {
         const int64_t start = nowMs();
+        int64_t awakeAt = start;  // since when it should have answered
         while (true) {
             muse::Vm vm;
             memory_.stage("account");
@@ -407,9 +408,11 @@ private:
             link_.reset();
             if (status < 502 || status > 504) return error;
             ESP_LOGI(TAG, "not awake yet: HTTP %d after %d s", status, static_cast<int>((nowMs() - start) / 1000));
-            if (nowMs() - start > kWakeMs) return "Muse is still asleep. Open the Muse app, then try again.";
-            host_.phase(MusePhase::Waking);
-            for (const int64_t until = nowMs() + (nowMs() - start < 60 * 1000 ? 5000 : 15000); nowMs() < until; vTaskDelay(pdMS_TO_TICKS(100)))
+            // Asleep: only the Muse app wakes it, whenever that is. Keep looking as long as someone waits for it here.
+            if (vm.asleep) awakeAt = nowMs();
+            if (nowMs() - awakeAt > kWakeMs) return "Muse isn't answering. Try again later.";
+            host_.phase(MusePhase::Waking, vm.asleep ? "Muse is asleep. Open the Muse app on your phone to wake it." : "");
+            for (const int64_t until = nowMs() + (nowMs() - start < 60 * 1000 ? 5000 : 10000); nowMs() < until; vTaskDelay(pdMS_TO_TICKS(100)))
                 if (cancel_ || !host_.stay()) return "";
         }
     }

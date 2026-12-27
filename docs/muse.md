@@ -21,7 +21,8 @@ clear this chat, pair again.
   connected, and Muse read the battery.
 - Every 30 s without traffic it checks the connection. Before sending after a pause it checks first, and connects again if needed.
 - A question is never sent twice by itself. If the connection drops after sending, inkpad says so and points to the Muse app.
-- Muse may answer 502, 503 or 504 at first. inkpad says that Muse is asleep and tries for 4 minutes. Nothing has been sent by then.
+- Muse may answer 502, 503 or 504 at first. inkpad says that Muse is asleep and keeps trying while the Muse screen is open or a
+  question waits (standby ends it). If Muse is awake and still refuses, it gives up after 4 minutes. Nothing has been sent by then.
 - The last 20 questions and answers are kept in `/inkpad/muse.json`. Everything also is in the normal Muse chat.
 
 ## Where it is
@@ -51,8 +52,7 @@ SDK's own Python code. Small imitations of ESP-IDF are in `test/link/shims`.
 ## Code 502: Muse is asleep
 
 After a pause the account lookup says `vm_state=SUSPENDED` instead of `RUNNING`, and the connection is refused with 502. Opening the Muse app on
-the phone wakes it. inkpad's own tries did not in the 30 s or so that the log covers (three times on 2026-12-26); a full 4 minutes without the phone has
-not been logged. The SDK has no documented way to wake Muse.
+the phone wakes it. inkpad's own tries did not in a full 4 minutes (18:14 to 18:18 on 2026-12-26). The SDK has no documented way to wake Muse.
 
 ## Only the device can show
 

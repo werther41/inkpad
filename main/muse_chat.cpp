@@ -124,8 +124,8 @@ public:
         std::lock_guard lock(s_mutex);
         s_sent = true;
     }
-    void phase(MusePhase p) override {
-        if (!s_cancel) change([&](MuseState& m) { m.phase = p, m.note.clear(); });
+    void phase(MusePhase p, const std::string& note = {}) override {
+        if (!s_cancel) change([&](MuseState& m) { m.phase = p, m.note = note; });
     }
     void heard(const std::string& said) override {
         editAsked([&](muse::Exchange& e) { e.you = said; });
