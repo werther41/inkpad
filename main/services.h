@@ -169,6 +169,7 @@ void retry();                // connects again, and sends the last one again if 
 void pair();
 void confirm();
 void cancel();
+void setPower(int battery, int millivolts, bool charging, bool usb);  // Muse may ask for it
 bool active();               // it has the network or Bluetooth
 void stop(bool forSleep);    // main task only. Before sleep it only waits for what must not be cut off.
 // These wait for the card.

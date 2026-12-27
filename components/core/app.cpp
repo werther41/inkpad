@@ -647,7 +647,7 @@ void App::drawMuse(Canvas& c, const Model& m) const {
     // What is going on, or what to do.
     const bool offline = m.wifi == Wifi::Failed || m.wifi == Wifi::NotSetUp;
     const std::string now = !m.wifiOn ? "Wi-Fi is off. Turn it on in Setup."
-                          : u.phase == MusePhase::Waking   ? "Waking Muse…"
+                          : u.phase == MusePhase::Waking   ? "Muse is asleep. Open the Muse app on your phone to wake it."
                           : u.phase == MusePhase::Sending  ? "Sending…"
                           : u.phase == MusePhase::Thinking ? "Muse is thinking…"
                           : u.waiting                      ? "Connecting…"

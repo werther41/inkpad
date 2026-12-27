@@ -31,7 +31,7 @@ constexpr const char* kHost = "hatch.metaaivm.com";
 constexpr size_t kFrame = ClientSession::kMaxOutboundWebSocketPayloadSize;  // the largest in either direction
 constexpr size_t kHeadroom = 14, kScratch = 64 * 1024, kJoined = 512 * 1024, kOut = 12 * 1024, kMaxReply = 64 * 1024;
 constexpr int64_t kControl = 1, kEvents = 2, kFirstChat = 3;
-constexpr int64_t kWakeMs = 90 * 1000, kWakeRetryMs = 5000, kPingMs = 30 * 1000, kQuietMs = 5000, kSilentMs = 120 * 1000, kLongestMs = 10 * 60 * 1000;
+constexpr int64_t kWakeMs = 4 * 60 * 1000, kPingMs = 30 * 1000, kQuietMs = 5000, kSilentMs = 120 * 1000, kLongestMs = 10 * 60 * 1000;
 constexpr const char* kOffline = "Couldn't reach Muse. Check the internet connection and try again.";
 constexpr const char* kPairAgain = "Muse no longer accepts this connection. Connect again.";
 constexpr const char* kLook = " Look in the Muse app on your phone.";
@@ -356,7 +356,7 @@ std::string findVm(muse::Tokens& tokens, muse::Vm& vm, bool& pairAgain, const st
     }
     if (status != 200) return status ? "Muse couldn't look up your account (code " + std::to_string(status) + ")." : kOffline;
     switch (muse::parseVmList(reply, vm)) {
-        case muse::VmList::Ok: return "";
+        case muse::VmList::Ok: ESP_LOGI(TAG, "account: %.300s", vm.about.c_str()); return "";
         case muse::VmList::Empty: return "Your account has no active Muse. Open the Muse app, then try again.";
         case muse::VmList::Bad: break;
     }
@@ -407,9 +407,9 @@ private:
             link_.reset();
             if (status < 502 || status > 504) return error;
             ESP_LOGI(TAG, "not awake yet: HTTP %d after %d s", status, static_cast<int>((nowMs() - start) / 1000));
-            if (nowMs() - start > kWakeMs) return "Muse isn't waking up. Open the Muse app, then try again.";
+            if (nowMs() - start > kWakeMs) return "Muse is still asleep. Open the Muse app, then try again.";
             host_.phase(MusePhase::Waking);
-            for (const int64_t until = nowMs() + kWakeRetryMs; nowMs() < until; vTaskDelay(pdMS_TO_TICKS(100)))
+            for (const int64_t until = nowMs() + (nowMs() - start < 60 * 1000 ? 5000 : 15000); nowMs() < until; vTaskDelay(pdMS_TO_TICKS(100)))
                 if (cancel_ || !host_.stay()) return "";
         }
     }
@@ -423,6 +423,7 @@ private:
         if (!link_->request(ServiceType::Gadget, kControl, "/api/gadget/control", "", false) ||
             !link_->control(muse::registerMessage(id, tokens_.node, esp_app_get_description()->version)) || !wait(20000, [&] { return registered_; }))
             return rejected_ ? "Muse didn't accept inkpad as a device." : "Muse didn't answer while connecting. Try again.";
+        if (!link_->control(muse::kHeartbeat)) lost_ = true;
         memory_.stage("open chat");
         if (!link_->request(ServiceType::Daemon, kEvents, "/chat/subscribe", "{}", true) || !wait(20000, [&] { return eventsStatus_ != 0; }) ||
             eventsStatus_ < 200 || eventsStatus_ > 299)
@@ -551,10 +552,13 @@ private:
             std::vector<muse::Control::Item> items;
             if (!control_->feed(data.data(), data.size(), items) || end) lost_ = true;
             for (const auto& i : items) {
-                if (i.event == muse::Control::Event::Registered) registered_ = true;
+                if (i.event == muse::Control::Event::Registered) {
+                    registered_ = true;
+                    ESP_LOGI(TAG, "registered as %s, status '%.20s'", tokens_.node.c_str(), i.what.c_str());
+                }
                 if (i.event == muse::Control::Event::Rejected) rejected_ = true;
                 if (i.event == muse::Control::Event::Unpaired) unpaired_ = true;
-                if (i.event == muse::Control::Event::Invoke) refusals_.push_back(i.id);
+                if (i.event == muse::Control::Event::Invoke) asked_.push_back(i);
             }
         } else if (f.stream_id == kEvents) {
             if (head) eventsStatus_ = status;
@@ -575,10 +579,11 @@ private:
     bool wait(int64_t ms, const std::function<bool()>& ready) {
         const int64_t end = nowMs() + ms;
         do {
-            if (!link_->run(end - nowMs(), [&] { return ready() || broken() || !refusals_.empty(); }, handler_)) lost_ = true;
-            while (!refusals_.empty() && !lost_) {  // not from inside receive(): a frame may be half written there
-                if (!link_->control(muse::refuseMessage(refusals_.back()))) lost_ = true;
-                refusals_.pop_back();
+            if (!link_->run(end - nowMs(), [&] { return ready() || broken() || !asked_.empty(); }, handler_)) lost_ = true;
+            while (!asked_.empty() && !lost_) {  // not from inside receive(): a frame may be half written there
+                ESP_LOGI(TAG, "Muse asked for %.40s", asked_.back().what.c_str());
+                if (!link_->control(muse::invokeAnswer(asked_.back().id, asked_.back().what, host_.health()))) lost_ = true;
+                asked_.pop_back();
             }
         } while (!cancel_ && !broken() && !ready() && nowMs() < end);
         return ready() && !broken();
@@ -593,7 +598,7 @@ private:
     std::unique_ptr<muse::Control> control_;
     muse::Turn turn_;
     const Link::Handler handler_ = [this](const ServiceFrameView& f) { receive(f); };
-    std::vector<std::string> refusals_;
+    std::vector<muse::Control::Item> asked_;
     bool registered_ = false, rejected_ = false, unpaired_ = false, lost_ = false, acked_ = false, refused_ = false;
     int eventsStatus_ = 0, chatStatus_ = 0;
     int64_t chat_ = kFirstChat - 1, pingedAt_ = 0;

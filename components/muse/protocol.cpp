@@ -1,5 +1,6 @@
 #include "muse/protocol.h"
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <memory>
 #include "cJSON.h"
@@ -67,7 +68,7 @@ VmList parseVmList(const std::string& json, Vm& out) {
     bool found = false;
     const cJSON* e;
     cJSON_ArrayForEach(e, list) {
-        Vm vm{str(e, "vm_id"), str(e, "vm_auth_token")};
+        Vm vm{str(e, "vm_id"), str(e, "vm_auth_token"), ""};
         if (vm.id.empty()) {  // the first part of its address
             const std::string url = either(str(e, "vm_ws_url"), str(e, "vm_url"));
             const size_t from = url.find("://"), dot = url.find('.', from == std::string::npos ? 0 : from);
@@ -75,6 +76,15 @@ VmList parseVmList(const std::string& json, Vm& out) {
         }
         if (vm.id.size() > 127 || !headerSafe(vm.id) || !headerSafe(vm.token)) continue;
         const bool preferred = cJSON_IsTrue(get(e, "default"));
+        // Short plain words only, to find out how Muse says that it sleeps. Never tokens, names or addresses.
+        const cJSON* f;
+        cJSON_ArrayForEach(f, e) {
+            const std::string key = f->string ? f->string : "", value = cJSON_IsString(f) ? f->valuestring : cJSON_IsBool(f) ? cJSON_IsTrue(f) ? "yes" : "no" : "";
+            const auto has = [&](const char* s) { return key.find(s) != std::string::npos; };
+            const bool plain = !value.empty() && value.size() <= 20 && value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-") == std::string::npos;
+            const bool telling = cJSON_IsBool(f) || has("stat") || has("phase") || has("health");
+            vm.about += (vm.about.empty() ? "" : ", ") + key.substr(0, 24) + (plain && telling && !has("token") && !has("name") && !has("id") ? "=" + value : "");
+        }
         if (!found || preferred) out = vm;
         found = true;
         if (preferred) break;
@@ -121,6 +131,13 @@ bool validGadgetToken(const std::string& s) {
            std::all_of(s.begin(), s.end(), [](unsigned char c) { return isalnum(c) || c == '_' || c == '-' || c == '.'; });
 }
 
+constexpr const char* kGuide =
+    "# inkpad\n\nA pocket e-paper notebook: 480x800, black and white, no touch, with buttons and a microphone. Its owner reads notes, todos and books on it, "
+    "records voice notes, and talks to you by holding the BOOT button on its Muse screen.\n\n"
+    "- Your answers appear as text in short pages. Headings, lists and bold work; pictures, tables and links don't.\n"
+    "- You can't draw on its screen, press its buttons, or read its notes, recordings or books.\n"
+    "- It is only reachable while its Muse screen is in use. It sleeps after a few minutes, and only its owner can wake it.\n";
+
 std::string registerMessage(const std::string& requestId, const std::string& node, const std::string& version) {
     const Json j(cJSON_CreateObject());
     cJSON_AddStringToObject(j.get(), "type", "req");
@@ -128,23 +145,48 @@ std::string registerMessage(const std::string& requestId, const std::string& nod
     cJSON_AddStringToObject(j.get(), "method", "link.register");
     cJSON* p = cJSON_AddObjectToObject(j.get(), "params");
     cJSON_AddStringToObject(p, "node_id", node.c_str());
-    cJSON_AddStringToObject(p, "display_name", "inkpad");
+    // The name it had while pairing, as the SDK's gadgets do.
+    std::string name = "MuseGadget-" + node.substr(node.rfind('-') + 1);
+    std::transform(name.begin() + 11, name.end(), name.begin() + 11, [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    cJSON_AddStringToObject(p, "display_name", name.c_str());
     cJSON_AddStringToObject(p, "platform", "esp32");
     cJSON_AddStringToObject(p, "version", version.c_str());
     cJSON_AddStringToObject(p, "device_family", "gadget");
     cJSON_AddStringToObject(p, "model_id", "inkpad");
     cJSON_AddStringToObject(cJSON_AddObjectToObject(p, "metadata"), "model_name", "inkpad");
     cJSON_AddBoolToObject(p, "is_wakeup_supported", false);
-    cJSON_AddObjectToObject(p, "commands_v2");  // Muse can't make inkpad do anything
+    // The two every gadget has. Both only read; Muse can't make inkpad do anything.
+    cJSON* commands = cJSON_AddObjectToObject(p, "commands_v2");
+    for (const auto& [command, about] : {std::pair{"device.health", "Report inkpad's battery level (percent), voltage, and whether it is charging or on USB power (null if not known)"},
+                                         std::pair{"device.guide", "This device's usage guide (Markdown): what it is, its controls and limits."}}) {
+        cJSON* c = cJSON_AddObjectToObject(commands, command);
+        cJSON_AddStringToObject(c, "description", about);
+        cJSON_AddObjectToObject(c, "required");
+        cJSON_AddObjectToObject(c, "optional");
+    }
     return print(j);
 }
 
-std::string refuseMessage(const std::string& invokeId) {
+const char* const kHeartbeat = R"({"method":"link.heartbeat"})";
+
+std::string invokeAnswer(const std::string& invokeId, const std::string& command, const Health& h) {
     const Json j(cJSON_CreateObject());
     cJSON_AddStringToObject(j.get(), "method", "link.result");
     cJSON_AddStringToObject(j.get(), "id", invokeId.c_str());
-    cJSON_AddBoolToObject(j.get(), "ok", false);
-    cJSON_AddStringToObject(j.get(), "error", "inkpad has no commands");
+    const bool health = command == "device.health", guide = command == "device.guide";
+    cJSON_AddBoolToObject(j.get(), "ok", health || guide);
+    if (!health && !guide) cJSON_AddStringToObject(j.get(), "error", "inkpad doesn't have this command");
+    else if (cJSON* p = cJSON_AddObjectToObject(j.get(), "payload"); guide) {
+        cJSON_AddStringToObject(p, "format", "markdown");
+        cJSON_AddStringToObject(p, "guide", kGuide);
+    } else {
+        if (h.battery >= 0) cJSON_AddNumberToObject(p, "battery_percent", h.battery);
+        else cJSON_AddNullToObject(p, "battery_percent");
+        if (h.millivolts > 0) cJSON_AddNumberToObject(p, "battery_mv", h.millivolts);
+        else cJSON_AddNullToObject(p, "battery_mv");
+        cJSON_AddBoolToObject(p, "charging", h.charging);
+        cJSON_AddBoolToObject(p, "usb_power", h.usb);
+    }
     return print(j);
 }
 
@@ -193,11 +235,11 @@ bool Control::feed(const uint8_t* data, size_t len, std::vector<Item>& out) {
         if (id == id_ && method.empty()) {
             const cJSON* error = get(j.get(), "error");
             const bool bad = (error && !cJSON_IsNull(error) && !cJSON_IsFalse(error)) || cJSON_IsFalse(get(j.get(), "ok"));
-            out.push_back({bad ? Event::Rejected : Event::Registered, id});
+            out.push_back({bad ? Event::Rejected : Event::Registered, id, str(get(j.get(), "result"), "status")});
         } else if (event == "link.unpaired" || event == "node.unpaired") {
-            out.push_back({Event::Unpaired, id});
+            out.push_back({Event::Unpaired, id, ""});
         } else if (method == "link.invoke" && !id.empty()) {
-            out.push_back({Event::Invoke, id});
+            out.push_back({Event::Invoke, id, str(j.get(), "command")});
         }
     }
     return true;

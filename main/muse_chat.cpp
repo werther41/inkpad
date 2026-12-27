@@ -25,6 +25,7 @@ bool s_open;                        // the Muse screen is showing
 int64_t s_openAt;                   // when it last was
 bool s_gaveUp;                      // connecting failed; the person decides when to try again
 int s_size = 1;
+muse::Health s_health;
 std::mutex s_layout, s_files;
 std::atomic<bool> s_active{false}, s_cancel{false}, s_saving{false}, s_pairNext{false};
 
@@ -114,6 +115,10 @@ public:
         q.audio = static_cast<size_t>(size);
         q.read = [](size_t at, void* to, size_t n) { return sd::readAt(voicebox::kTalkFile, at, to, n); };
         return true;
+    }
+    muse::Health health() override {
+        std::lock_guard lock(s_mutex);
+        return s_health;
     }
     void sending() override {
         std::lock_guard lock(s_mutex);
@@ -321,6 +326,10 @@ void musechat::pair() {
     }
 }
 void musechat::confirm() { pressConfirm(); }
+void musechat::setPower(int battery, int millivolts, bool charging, bool usb) {
+    std::lock_guard lock(s_mutex);
+    s_health = {battery, millivolts, charging, usb};
+}
 bool musechat::active() { return s_active; }
 
 void musechat::cancel() {

@@ -22,7 +22,7 @@ from musegadget.noise.transport import encode_response_envelope  # noqa: E402
 class Muse:
     def __init__(self, opt):
         self.opt, self.problems, self.refreshes, self.pongs, self.refused = opt, [], 0, 0, 0
-        self.tries = self.pings = self.resets = 0
+        self.tries = self.pings = self.resets = self.beats = 0
         self.valid = "access-2" if opt.get("expired") else "access-1"
 
     def check(self, ok, what):
@@ -154,16 +154,16 @@ class Muse:
         size = struct.unpack("<I", f.value.data[:4])[0]
         reg = json.loads(f.value.data[4:])
         self.check(size == len(f.value.data) - 4 and reg["method"] == "link.register", "register")
-        self.check(reg["params"]["node_id"] == "gadget-f70518" and reg["params"]["commands_v2"] == {}, "register params")
+        self.check(reg["params"]["node_id"] == "gadget-f70518" and set(reg["params"]["commands_v2"]) == {"device.health", "device.guide"} and reg["params"]["display_name"] == "MuseGadget-F70518", "register params")
         if opt.get("unpaired"):
             return self.control({"type": "evt", "event": "link.unpaired"})
-        self.control(None, {"type": "res", "id": reg["id"], "ok": not opt.get("reject")},
-                     {"method": "link.invoke", "id": "inv-1", "command": "system.run"})
+        self.control(None, {"type": "res", "id": reg["id"], "ok": not opt.get("reject"), "result": {"status": "registered"}},
+                     {"method": "link.invoke", "id": "inv-1", "command": "system.run"}, {"method": "link.invoke", "id": "inv-2", "command": "device.health"},
+                     {"method": "link.invoke", "id": "inv-3", "command": "device.guide"})
 
         service, f = await self.frame()
-        if f.kind == "body_chunk":  # the refused command may come first
-            self.check(json.loads(f.value.data[4:])["ok"] is False, "refusal")
-            self.refused += 1
+        while f.kind == "body_chunk":  # these may come before or after the chat is opened
+            self.told(f)
             service, f = await self.frame()
         self.check((service, f.stream_id, f.value.path, f.value.body, f.value.end_body) ==
                    (ServiceType.SERVICE_DAEMON, 2, "/chat/subscribe", b"{}", True), "subscribe")
@@ -178,13 +178,26 @@ class Muse:
                 await asyncio.sleep(4.5 / 4)
                 self.raw(b'{"type":"event","event":"message.assistant","payload":{"message_id":"n%d","content":"A NOTICE"}}\n' % stream)
 
+    def told(self, f):
+        m = json.loads(f.value.data[4:])
+        self.check(f.stream_id == 1, "control stream")
+        if m["method"] == "link.heartbeat":
+            self.beats += 1
+            return
+        self.check(m["method"] == "link.result" and m["ok"] is (m["id"] != "inv-1"), "command answer")
+        if m["id"] == "inv-2":
+            self.check(m["payload"] == {"battery_percent": 82, "battery_mv": 3900, "charging": False, "usb_power": True}, "health")
+        if m["id"] == "inv-3":
+            self.check(m["payload"]["format"] == "markdown" and 0 < len(m["payload"]["guide"].encode()) <= 2048, "guide")
+        self.refused += 1
+
     async def question(self, stream):
         opt = self.opt
         while True:
             service, f = await self.frame()
             if f.kind == "request":
                 break
-            self.refused += 1
+            self.told(f)
         self.check((service, f.stream_id, f.value.path) == (ServiceType.SERVICE_DAEMON, stream, "/chat/stream"), "chat")
         body = f.value.body
         end = f.value.end_body
@@ -247,7 +260,7 @@ CASES = {
     "two questions": ({"answers": 2, "env": {"QUESTIONS": "2"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 1, "sent": 2}),
     "notice in between": ({"notice": 1, "answers": 2, "env": {"QUESTIONS": "2", "PAUSE": "8", "SPEED": "4"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 1}),
     "asleep at first": ({"asleep": 3, "env": {"SPEED": "10"}}, {"text": HELLO, "error": "", "phases": "34445675"}),
-    "never wakes": ({"ws_status": 502, "env": {"SPEED": "20"}}, {"text": "", "error": "isn't waking up", "pairAgain": False}),
+    "never wakes": ({"ws_status": 502, "env": {"SPEED": "20"}}, {"text": "", "error": "still asleep", "pairAgain": False}),
     "stays connected": ({"env": {"QUESTIONS": "0", "STAY": "200", "SPEED": "20"}}, {"error": "", "connections": 1, "pings": 3}),
     "dead after a pause": ({"deaf": 1, "answers": 2, "env": {"QUESTIONS": "2", "PAUSE": "8", "SPEED": "4"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 2, "sent": 2}),
     "enormous event": ({"noise": 400000}, {"text": HELLO, "error": ""}),
@@ -302,7 +315,7 @@ async def run(name, opt, want):
         bad.append("renewed more than once")
     if name == "card fails" and m.resets != 1:
         bad.append("the request was left open")
-    if want.get("text") and (not m.pongs or not m.refused):
+    if want.get("text") and (not m.pongs or m.refused < 3 or not m.beats):
         bad.append(f"pongs {m.pongs}, refused commands {m.refused}")
     print(("ok    " if not bad else "FAIL  ") + name + "".join("\n      " + b for b in bad))
     if bad:

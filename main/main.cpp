@@ -106,6 +106,7 @@ void readPower() {
     s_model.batteryMv = p.millivolts;
     s_model.usb = p.usb;
     s_model.charging = p.charging;
+    musechat::setPower(s_model.battery, p.millivolts, p.charging, p.usb);
 }
 
 void readOthers() {

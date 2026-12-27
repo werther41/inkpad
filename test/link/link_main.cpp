@@ -44,6 +44,7 @@ public:
         };
         return true;
     }
+    muse::Health health() override { return {82, 3900, false, true}; }
     void sending() override { asking = true, left--, sent++; }
     void phase(MusePhase p) override {
         phases += static_cast<char>('0' + static_cast<int>(p));

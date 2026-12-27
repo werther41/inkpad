@@ -10,6 +10,7 @@ namespace muse {
 
 struct Vm {  // the computer Muse runs on for this account
     std::string id, token;
+    std::string about;  // what else Muse says about it, safe to log
 };
 enum class VmList { Ok, Empty, Bad };
 VmList parseVmList(const std::string& json, Vm& out);  // the account's default one, or else the first
@@ -25,7 +26,13 @@ bool unpackTokens(const std::string& s, Tokens& out);
 bool validGadgetToken(const std::string& s);
 
 std::string registerMessage(const std::string& requestId, const std::string& node, const std::string& version);
-std::string refuseMessage(const std::string& invokeId);
+struct Health {
+    int battery = -1, millivolts = 0;  // percent; -1: unknown
+    bool charging = false, usb = false;
+};
+// Muse may read the battery and a short description of inkpad. Everything else is refused.
+std::string invokeAnswer(const std::string& invokeId, const std::string& command, const Health& h);
+extern const char* const kHeartbeat;  // once after registering, like the SDK's gadgets
 std::string chatBody(const std::string& node, const std::string& text);
 // A spoken message: these two, with a WAV file in base64 in between. Muse writes down what was said itself.
 void voiceBody(const std::string& node, std::string& before, std::string& after);
@@ -38,6 +45,7 @@ public:
     struct Item {
         Event event;
         std::string id;
+        std::string what;  // Registered: the status Muse gave; Invoke: the command
     };
     explicit Control(std::string registerId) : id_(std::move(registerId)) {}
     bool feed(const uint8_t* data, size_t len, std::vector<Item>& out);  // false: unreadable, give up

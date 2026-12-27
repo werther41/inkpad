@@ -15,11 +15,12 @@ clear this chat, pair again.
 
 - The recording goes straight to Muse, which writes down what was said. Gemini is not involved. The WAV file (`/inkpad/muse.wav`) is deleted
   once an answer is there, and kept after a failure so that "Try again" can send it.
-- inkpad connects when the Muse screen opens, and stays connected until 2 minutes after it is left. Standby and Wi-Fi off end it. The Muse app
-  probably lists inkpad as a device only while it is connected (an inference from the SDK, which keeps one connection open all the time).
+- inkpad connects when the Muse screen opens, and stays connected until 2 minutes after it is left. Standby and Wi-Fi off end it.
+- 0.6.0 stayed connected but never appeared under Settings, Devices in the Muse app. Since 0.6.1 inkpad registers like the SDK's gadgets: the name
+  `MuseGadget-XXXXXX`, one heartbeat, and the commands `device.health` (battery) and `device.guide` (a short description). Whether that is enough is not known yet.
 - Every 30 s without traffic it checks the connection. Before sending after a pause it checks first, and connects again if needed.
 - A question is never sent twice by itself. If the connection drops after sending, inkpad says so and points to the Muse app.
-- Muse may answer 502, 503 or 504 at first. inkpad shows "Waking Muse" and tries for 90 s. Nothing has been sent by then.
+- Muse may answer 502, 503 or 504 at first. inkpad says that Muse is asleep and tries for 4 minutes. Nothing has been sent by then.
 - The last 20 questions and answers are kept in `/inkpad/muse.json`. Everything also is in the normal Muse chat.
 
 ## Where it is
@@ -29,7 +30,7 @@ clear this chat, pair again.
 - `main/muse_chat.cpp`: the background task, and the kept conversation.
 - `components/muse`: the messages themselves. No hardware.
 - The sign-in is saved as one entry, so a power cut leaves the old or the new one. Tokens and message
-  texts are never logged. inkpad offers Muse no commands, so Muse can't control it.
+  texts are never logged. Muse can read the battery and the description above, and nothing else.
 
 ## Copied from the Muse Gadget SDK
 
@@ -46,10 +47,11 @@ SDK's own Python code. Small imitations of ESP-IDF are in `test/link/shims`.
     $PY test/link/run.py build-host/link/link <muse-gadget-sdk>
     $PY test/link/pair.py <muse-gadget-sdk> build-host/link/pair_address build-host/link/pair_thread
 
-## Open: code 502 after a pause (seen twice on 2026-12-26)
+## Open: code 502 after a pause
 
-After 24 minutes or more without use, the account lookup still worked (HTTP 200), so the sign-in was not lost, but the connection was refused with
-502. Likely, not proven: Muse's computer sleeps when idle. Whether waiting is enough, without pairing again, still has to be tried.
+Seen several times on 2026-12-26, once after only 5 minutes. The account lookup works, but the connection is refused with 502 until the Muse app is
+opened on the phone: 6 tries in 36 s did not wake it. The lookup's answer is 2 bytes longer while this lasts, so it probably says that Muse sleeps.
+0.6.1 logs that answer's field names, and the values of its status words only. The SDK has no documented way to wake Muse.
 
 ## Only the device can show
 

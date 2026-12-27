@@ -185,6 +185,13 @@ static void testMuse() {
     CHECK(refreshBody("n", "") == R"({"device_id":"n"})");
     CHECK(chatBody("n", "say \"hi\"") == R"({"node_id":"n","message":"say \"hi\"","output_modality":"text"})");
 
+    Vm said;
+    CHECK(parseVmList(R"({"vm_list":[{"vm_id":"v","vm_auth_token":"secret","vm_name":"Home","vm_status":"asleep","owner_id":"abc","status_token":"hidden","ready":false,"status_url":"https://x"}]})", said) == VmList::Ok);
+    CHECK(said.about == "vm_id, vm_auth_token, vm_name, vm_status=asleep, owner_id, status_token, ready=no, status_url");
+    const std::string health = invokeAnswer("i", "device.health", {}), guide = invokeAnswer("i", "device.guide", {});
+    CHECK(health == R"({"method":"link.result","id":"i","ok":true,"payload":{"battery_percent":null,"battery_mv":null,"charging":false,"usb_power":false}})");
+    CHECK(guide.find("\"ok\":true") != std::string::npos && guide.size() < 2048 && invokeAnswer("i", "display.draw", {}).find("\"ok\":false") != std::string::npos);
+
     // Control stream, one byte at a time.
     Control c("req-1");
     std::vector<Control::Item> items;
@@ -193,7 +200,7 @@ static void testMuse() {
                              withLength(R"({"method":"link.invoke","id":"i1","command":"x"})") + withLength(R"({"event":"link.unpaired"})");
     for (char b : wire) CHECK(c.feed(reinterpret_cast<const uint8_t*>(&b), 1, items));
     CHECK(items.size() == 3 && items[0].event == Control::Event::Registered && items[1].event == Control::Event::Invoke &&
-          items[1].id == "i1" && items[2].event == Control::Event::Unpaired);
+          items[1].id == "i1" && items[1].what == "x" && items[2].event == Control::Event::Unpaired);
     items.clear();
     const std::string no = withLength(R"({"id":"req-1","error":{"message":"no"}})");
     CHECK(c.feed(reinterpret_cast<const uint8_t*>(no.data()), no.size(), items) && items[0].event == Control::Event::Rejected);
@@ -636,7 +643,7 @@ static void pictures(const std::string& dir) {
     m.muse.phase = MusePhase::Confirm;
     save(dir, "17-muse-confirm", u, m);
     m.muse.phase = MusePhase::Off;
-    m.muse.note = "Muse isn't waking up. Open the Muse app, then try again.";
+    m.muse.note = "Muse is still asleep. Open the Muse app, then try again.";
     m.muse.failed = true;
     save(dir, "18-muse-failed", u, m);
     m.muse = {};

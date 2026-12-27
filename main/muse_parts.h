@@ -25,6 +25,7 @@ public:
     virtual ~Host() = default;
     virtual bool stay() = 0;                 // false: hang up, nobody is looking
     virtual bool next(Question& q) = 0;      // a question that waits. It keeps waiting until sending().
+    virtual muse::Health health() = 0;
     virtual void sending() = 0;              // from here on it may have arrived, so it isn't sent again by itself
     virtual void phase(MusePhase p) = 0;     // Connecting, Waking, Online, Sending, Thinking
     virtual void heard(const std::string& said) = 0;
