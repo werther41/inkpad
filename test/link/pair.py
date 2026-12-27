@@ -15,7 +15,7 @@ sys.path.insert(0, sys.argv[1] + "/portable/mg_link_setup/tests")
 from phone import Phone  # noqa: E402
 
 A, R = "a" * 403, "r/+" * 465
-CONFIRM = "E 4 "
+CONFIRM = "E 9 "
 
 
 class Device:

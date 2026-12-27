@@ -136,7 +136,7 @@ void readOthers() {
     if (r.recordings) s_model.sync.waiting += r.recordings->waiting();
     s_model.nav = navtest::snapshot();
     s_model.soak = soak::snapshot();
-    s_model.muse = musetest::snapshot();
+    s_model.muse = musechat::snapshot();
 }
 
 // Draws the current screen if it changed (or if forced). Returns false on a display fault.
@@ -178,7 +178,7 @@ bool draw(bool force, bool full = false) {
     s_resumeMagic = kResumeMagic;
     voicebox::stop();
     work::saveBooks();
-    musetest::stop(true);
+    musechat::stop(true);
     portal::close();
     net::stop();
     diag::log("sleep, battery " + std::to_string(s_model.battery) + "% " + std::to_string(s_model.batteryMv) + " mV");
@@ -192,7 +192,7 @@ bool draw(bool force, bool full = false) {
     soak::stop(true);
     voicebox::stop();
     work::saveBooks();
-    musetest::stop(false);
+    musechat::stop(false);
     portal::close();
     net::stop();
     diag::log(last == Screen::BatteryEmpty ? "power off: battery empty" : "power off");
@@ -255,15 +255,18 @@ void act(Action a) {
         case Action::StartNavTest: navtest::start(); break;
         case Action::StopNavTest: navtest::stop(); break;
         case Action::StartSoak:
-            musetest::stop(false);
+            musechat::stop(false);
             soak::start();
             break;
         case Action::StopSoak: soak::stop(false); break;
         case Action::RefreshCheck: work::checkCard(); break;
-        case Action::MusePair: musetest::pair(); break;
-        case Action::MuseConfirm: musetest::confirm(); break;
-        case Action::MuseTest: musetest::test(); break;
-        case Action::MuseCancel: musetest::cancel(); break;
+        case Action::MusePair: musechat::pair(); break;
+        case Action::MuseConfirm: musechat::confirm(); break;
+        case Action::MuseRetry: musechat::retry(); break;
+        case Action::MuseClear: work::clearMuse(); break;
+        case Action::StartTalking: voicebox::startTalking(); break;
+        case Action::AskMuse: musechat::ask(); break;
+        case Action::MuseCancel: musechat::cancel(); break;
         case Action::None: break;
     }
 }
@@ -277,6 +280,7 @@ void uiTask(void*) {
         esp_task_wdt_reset();
         readOthers();
         act(s_app.tick(s_model));
+        musechat::screenOpen(s_app.withMuse() && !navtest::snapshot().running && !soak::snapshot().running && !portal::isOpen());
         if (nowMs() - lastPower > kPowerReadMs) {
             lastPower = nowMs();
             readPower();
@@ -324,11 +328,11 @@ void uiTask(void*) {
         if (portal::saved()) {
             work::settingsChanged();
             s_model.wifiName = settings::wifiName();
-            musetest::refresh();
+            musechat::refresh();
             lastInput = lastWifi = nowMs();
         }
         const bool testing = soak::snapshot().running;
-        if (testing || musetest::snapshot().busy() || net::state() != Wifi::Failed) lastWifi = nowMs();
+        if (testing || musechat::snapshot().pairing() || net::state() != Wifi::Failed) lastWifi = nowMs();
         else if (nowMs() - lastWifi > kWifiRetryMs) {
             lastWifi = nowMs();
             work::connect();
@@ -395,12 +399,13 @@ extern "C" void app_main() {
     s_model.portalName = portal::kName;
     s_model.textSize = settings::textSize();
     s_model.beeps = settings::beeps();
+    musechat::setTextSize(s_model.textSize);
     readPower();
 
     net::init();
     voicebox::init(s_model.beeps);
     work::init();
-    musetest::refresh();
+    musechat::refresh();
     soak::init(boot);
     if (soak::snapshot().running) s_app.show(Screen::Soak);
     else {

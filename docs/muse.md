@@ -1,20 +1,32 @@
-# Muse connection
+# Muse
 
-Step 2 is a test: connect to a Muse account once, send one message, show the answer and the memory used.
+Hold BOOT on the Muse screen, talk (up to 20 seconds, the most Muse's own gadgets send), let go. The answer appears as text.
+Up and Down turn its pages, and go to older questions past the first page. The middle button opens a menu: try again, text size,
+clear this chat, pair again.
 
-## Trying it
+## Setting it up
 
 1. Get a gadget token (`mgst_...`) from gadgets.muse.ai.
 2. On inkpad: Setup, Open setup page. Paste the token there. An empty Wi-Fi password keeps the saved one.
-3. Muse test, Connect to Muse. In the phone app add a device and choose `MuseGadget-XXXXXX` as shown on
+3. Muse, Connect to Muse. In the phone app add a device and choose `MuseGadget-XXXXXX` as shown on
    the screen. Press the middle button when inkpad asks.
-4. Send test message. It also appears in the normal Muse chat.
 
-## How it works
+## How it behaves
+
+- The recording goes straight to Muse, which writes down what was said. Gemini is not involved. The WAV file (`/inkpad/muse.wav`) is deleted
+  once an answer is there, and kept after a failure so that "Try again" can send it.
+- inkpad connects when the Muse screen opens, and stays connected until 2 minutes after it is left. Standby and Wi-Fi off end it. The Muse app
+  probably lists inkpad as a device only while it is connected (an inference from the SDK, which keeps one connection open all the time).
+- Every 30 s without traffic it checks the connection. Before sending after a pause it checks first, and connects again if needed.
+- A question is never sent twice by itself. If the connection drops after sending, inkpad says so and points to the Muse app.
+- Muse may answer 502, 503 or 504 at first. inkpad shows "Waking Muse" and tries for 90 s. Nothing has been sent by then.
+- The last 20 questions and answers are kept in `/inkpad/muse.json`. Everything also is in the normal Muse chat.
+
+## Where it is
 
 - `main/muse_pair.cpp`: pairing over Bluetooth. Wi-Fi is off meanwhile, and Bluetooth is off at all other times.
-- `main/muse_link.cpp`: account lookup, renewing the sign-in, encrypted session, message and answer.
-- `main/muse_test.cpp`: runs either one on its own task, so the screen never waits for them.
+- `main/muse_link.cpp`: account lookup, renewing the sign-in, encrypted session, questions and answers.
+- `main/muse_chat.cpp`: the background task, and the kept conversation.
 - `components/muse`: the messages themselves. No hardware.
 - The sign-in is saved as one entry, so a power cut leaves the old or the new one. Tokens and message
   texts are never logged. inkpad offers Muse no commands, so Muse can't control it.
@@ -36,13 +48,13 @@ SDK's own Python code. Small imitations of ESP-IDF are in `test/link/shims`.
 
 ## Open: code 502 after a pause (seen twice on 2026-12-26)
 
-After 24 minutes or more without use, the account lookup still works (HTTP 200), so the sign-in is not lost, but the connection to the
-Muse computer is refused with 502. Pairing again helped once, 40 s later. Likely, not proven: that computer sleeps when idle and needs
-time to start. For step 6: on 502, 503 or 504 keep trying for about a minute before giving up (nothing has been sent at that point), show
-"Waking Muse", and don't suggest pairing again. Then test whether it answers without pairing.
+After 24 minutes or more without use, the account lookup still worked (HTTP 200), so the sign-in was not lost, but the connection was refused with
+502. Likely, not proven: Muse's computer sleeps when idle. Whether waiting is enough, without pairing again, still has to be tried.
 
 ## Only the device can show
 
 - Whether the phone app accepts a gadget that offers neither Wi-Fi setup nor Bluetooth commands.
 - Whether the real service behaves like the stand-in.
 - Memory use and stack left, with real Bluetooth and TLS. Both are written to `events.log` after each try.
+- Whether the app keeps inkpad under Settings, Devices while it is connected.
+- Whether a sync and an open Muse connection fit in memory at the same time.

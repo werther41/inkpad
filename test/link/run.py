@@ -4,6 +4,7 @@ Needs the Muse Gadget SDK (for the server side of the encryption) and Python's c
   <ESP-IDF python> test/link/run.py build-host/link/link <muse-gadget-sdk folder>
 """
 import asyncio
+import base64
 import json
 import os
 import random
@@ -21,6 +22,7 @@ from musegadget.noise.transport import encode_response_envelope  # noqa: E402
 class Muse:
     def __init__(self, opt):
         self.opt, self.problems, self.refreshes, self.pongs, self.refused = opt, [], 0, 0, 0
+        self.tries = self.pings = self.resets = 0
         self.valid = "access-2" if opt.get("expired") else "access-1"
 
     def check(self, ok, what):
@@ -70,6 +72,11 @@ class Muse:
                 n = struct.unpack(">Q", await self.r.readexactly(8))[0]
             mask = await self.r.readexactly(4)
             data = bytes(c ^ mask[i & 3] for i, c in enumerate(await self.r.readexactly(n)))
+            if a & 15 == 9:
+                self.pings += 1
+                if not self.opt.get("deaf") or self.tries > 1:
+                    self.ws(data, 10)
+                continue
             if a & 15 == 10:
                 self.check(data == b"hi", "pong")
                 self.pongs += 1
@@ -109,7 +116,7 @@ class Muse:
         try:
             await self.talk()
             await w.drain()
-            if self.opt.get("drop") != "end" and not self.opt.get("ws_status"):
+            if self.opt.get("drop") != "end" and not self.opt.get("ws_status") and self.tries > self.opt.get("asleep", 0):
                 while True:
                     await self.frame()  # refused commands and pongs
                     self.refused += 1
@@ -123,7 +130,8 @@ class Muse:
         head = (await self.r.readuntil(b"\r\n\r\n")).decode()
         self.check(head.startswith("GET /v1/noise?vm_id=vm1%26x HTTP/1.1\r\n"), "address")
         self.check("Authorization: Bearer vmtok\r\n" in head, "vm token")
-        if status := opt.get("ws_status"):
+        self.tries += 1
+        if status := opt.get("ws_status") or (self.tries <= opt.get("asleep", 0) and 502):
             self.w.write(b"HTTP/1.1 %d No\r\nContent-Length: 0\r\n\r\n" % status)
             return
         self.w.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n")
@@ -163,32 +171,67 @@ class Muse:
         self.respond(2, opt.get("subscribe_status", 200))
         self.raw(b'{"type":"heartbeat"}\n')
 
+        for stream in range(3, 3 + opt.get("answers", 1)):
+            if await self.question(stream):
+                return
+            if opt.get("notice"):  # after the answer is settled, and before the next question
+                await asyncio.sleep(4.5 / 4)
+                self.raw(b'{"type":"event","event":"message.assistant","payload":{"message_id":"n%d","content":"A NOTICE"}}\n' % stream)
+
+    async def question(self, stream):
+        opt = self.opt
         while True:
             service, f = await self.frame()
             if f.kind == "request":
                 break
             self.refused += 1
-        self.check((service, f.stream_id, f.value.path) == (ServiceType.SERVICE_DAEMON, 3, "/chat/stream"), "chat")
-        self.check(json.loads(f.value.body) == {"node_id": "gadget-f70518", "message": "Hello?", "output_modality": "text"}, "chat body")
-        mine = {"message_id": "a1", "reply_to_message_id": "u1", "session_id": "s1"}
+        self.check((service, f.stream_id, f.value.path) == (ServiceType.SERVICE_DAEMON, stream, "/chat/stream"), "chat")
+        body = f.value.body
+        end = f.value.end_body
+        if opt.get("too_long"):
+            self.respond(stream, 413, b"no", True)
+            return True
+        while not end:
+            service, f = await self.frame()
+            if f.kind == "reset":
+                self.resets += 1
+                return True
+            self.check((service, f.stream_id, f.kind) == (ServiceType.SERVICE_DAEMON, stream, "body_chunk"), "chat part")
+            self.check(len(f.value.data) <= 8192 + 8, "part size")
+            body, end = body + f.value.data, f.value.end_body
+        body = json.loads(body)
+        if size := int(opt.get("env", {}).get("AUDIO", 0)):
+            sound = base64.b64decode(body["items"][0].pop("data_base64"), validate=True)
+            self.check(sound == bytes((i * 31 >> 3) & 255 for i in range(size)), "sound")
+            self.check(body == {"node_id": "gadget-f70518", "message": "", "output_modality": "text",
+                                "items": [{"type": "file", "mime_type": "audio/wav", "filename": "voice_note.wav"}]}, "voice body")
+        else:
+            self.check(body == {"node_id": "gadget-f70518", "message": "Hello?", "output_modality": "text"}, "chat body")
+        me, it = "u%d" % stream, "a%d" % stream
+        mine = {"message_id": it, "reply_to_message_id": me, "session_id": "s1"}
         other = {"message_id": "zz", "reply_to_message_id": "u9", "session_id": "s1"}
         # The answer may start before the message is confirmed, mixed with someone else's.
-        self.events(("agent.status", {"status": "running", "session_id": "s1"}), ("delta.message_start", mine),
+        self.events(("message.user", {"message_id": me, "content": "[Voice note]"}),
+                    ("agent.status", {"status": "running", "session_id": "s1"}), ("delta.message_start", mine),
                     ("delta.message_start", other), ("delta.text_append", {**other, "text": "WRONG"}))
         if opt.get("no_ack"):
-            return
-        ack = json.dumps({"result": {"message_id": "u1", "session_id": "s1"}}).encode()
-        self.respond(3, opt.get("chat_status", 200), ack[:9])
-        self.send(ServiceFrame.body_chunk(3, BodyChunk(data=ack[9:], end_body=True)))
+            return True
+        ack = json.dumps({"result": {"message_id": me, "session_id": "s1"}}).encode()
+        self.respond(stream, opt.get("chat_status", 200), ack[:9])
+        self.send(ServiceFrame.body_chunk(stream, BodyChunk(data=ack[9:], end_body=True)))
+        if opt.get("chat_status"):
+            return True
         if opt.get("reset"):
-            return self.send(ServiceFrame.reset(2, Reset()))
+            self.send(ServiceFrame.reset(2, Reset()))
+            return True
         if opt.get("silent"):
-            return
+            return True
         self.ws(b"hi", 9)
+        self.events(("message.user", {"message_id": me, "content": "What was said\n[file:audio/wav voice_note.wav]"}))
         for word in opt.get("words", ["Hello ", "inkpad", " — it’s Muse."]):
             self.events(("delta.text_append", {**mine, "text": word}))
         if opt.get("drop"):
-            return
+            return True
         self.raw(json.dumps({"type": "event", "event": "noise", "payload": {"x": "y" * opt.get("noise", 10)}}).encode() + b"\n")
         self.events(("delta.message_done", other), ("delta.message_done", mine), ("agent.status", {"status": "idle", "session_id": "s1"}))
 
@@ -198,6 +241,16 @@ LONG = ["word %d " % i for i in range(1500)]
 CASES = {
     "answer": ({}, {"text": HELLO, "error": "", "access": "access-1"}),
     "long answer": ({"words": LONG}, {"text": "".join(LONG).strip(), "error": ""}),
+    "spoken": ({"env": {"AUDIO": "200044"}}, {"text": HELLO, "error": "", "heard": "What was said", "sent": 1}),
+    "card fails": ({"env": {"AUDIO": "200044", "CARD_FAILS": "1"}}, {"text": "", "error": "SD card"}),
+    "too long": ({"too_long": 1, "env": {"AUDIO": "2000044"}}, {"text": "", "error": "too long"}),
+    "two questions": ({"answers": 2, "env": {"QUESTIONS": "2"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 1, "sent": 2}),
+    "notice in between": ({"notice": 1, "answers": 2, "env": {"QUESTIONS": "2", "PAUSE": "8", "SPEED": "4"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 1}),
+    "asleep at first": ({"asleep": 3, "env": {"SPEED": "10"}}, {"text": HELLO, "error": "", "phases": "34445675"}),
+    "never wakes": ({"ws_status": 502, "env": {"SPEED": "20"}}, {"text": "", "error": "isn't waking up", "pairAgain": False}),
+    "stays connected": ({"env": {"QUESTIONS": "0", "STAY": "200", "SPEED": "20"}}, {"error": "", "connections": 1, "pings": 3}),
+    "dead after a pause": ({"deaf": 1, "answers": 2, "env": {"QUESTIONS": "2", "PAUSE": "8", "SPEED": "4"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 2, "sent": 2}),
+    "enormous event": ({"noise": 400000}, {"text": HELLO, "error": ""}),
     "very large event": ({"noise": 150000}, {"text": HELLO, "error": ""}),
     "expired sign-in is renewed": ({"expired": 1}, {"text": HELLO, "error": "", "access": "access-2"}),
     "renewal refused": ({"expired": 1, "refresh_status": 401}, {"pairAgain": True, "access": "access-1", "error": "no longer accepts"}),
@@ -214,7 +267,7 @@ CASES = {
     "registration refused": ({"reject": 1}, {"error": "didn't accept inkpad"}),
     "removed in the app": ({"unpaired": 1}, {"pairAgain": True, "error": "no longer accepts"}),
     "chat not opened": ({"subscribe_status": 500}, {"error": "didn't open the chat"}),
-    "message refused": ({"chat_status": 500}, {"error": "didn't confirm"}),
+    "message refused": ({"chat_status": 500}, {"error": "didn't take"}),
     "never confirmed": ({"no_ack": 1, "env": {"SPEED": "20"}}, {"error": "didn't confirm"}),
     "never answered": ({"silent": 1, "env": {"SPEED": "20"}}, {"error": "answer in time"}),
     "chat reset": ({"reset": 1}, {"error": "dropped"}),
@@ -239,6 +292,7 @@ async def run(name, opt, want):
     except ValueError:
         got = {}
         bad.append("no result")
+    got["pings"] = min(m.pings, 3)
     for k, v in want.items():
         if (v not in got.get(k, "") or not v and got.get(k)) if k == "error" else got.get(k) != v:
             bad.append(f"{k}: {str(got.get(k))[:90]!r}")
@@ -246,6 +300,8 @@ async def run(name, opt, want):
         bad.append("still marked as saving")
     if m.refreshes > 1:
         bad.append("renewed more than once")
+    if name == "card fails" and m.resets != 1:
+        bad.append("the request was left open")
     if want.get("text") and (not m.pongs or not m.refused):
         bad.append(f"pongs {m.pongs}, refused commands {m.refused}")
     print(("ok    " if not bad else "FAIL  ") + name + "".join("\n      " + b for b in bad))

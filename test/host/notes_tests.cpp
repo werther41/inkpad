@@ -408,7 +408,9 @@ static void testRandomButtons(int seed) {
         }
     };
     TodoFile todo;
-    for (int i = 0; i < 32000; i++) {
+    std::string filler;
+    while (filler.size() < 4000) filler += "Some words of an answer. ";
+    for (int i = 0; i < 40000; i++) {
         if (rng() % 40 == 0) {
             auto l = std::make_shared<Library>();
             for (int n = rng() % 60; n > 0; n--)
@@ -424,7 +426,9 @@ static void testRandomButtons(int seed) {
             m.sync.error = "Couldn't reach your notes server.";
             m.wifi = static_cast<Wifi>(rng() % 5);
             m.portal = static_cast<Portal>(rng() % 6 ? 0 : rng() % 4);
-            m.muse.phase = static_cast<MusePhase>(rng() % 9);
+            m.muse.phase = static_cast<MusePhase>(rng() % 12), m.muse.waiting = rng() % 4 == 0, m.muse.failed = rng() % 2;
+            if (rng() % 5 == 0) m.muse.talk.clear();
+            if (m.muse.talk.empty()) for (int n = rng() % 5, k = 1; k <= n; k++) m.muse.talk.push_back(layoutTalk(k * 3 + rng() % 3, rng() % 4 ? "Why?" : "", rng() % 3 ? filler.substr(0, rng() % filler.size()) : "", rng() % 3 ? "" : "It failed.", m.textSize));
             m.soak.running = rng() % 10 == 0;
             m.now = 1700000000 + rng();
             m.gemini = rng() % 3, m.beeps = rng() % 2, m.wifiOn = rng() % 3;
@@ -474,9 +478,11 @@ static void testRandomButtons(int seed) {
         m.todos = rng() % 200 ? std::make_shared<std::vector<Todo>>(parseTodos(todo.shown())) : nullptr;
         if (a.screen() == Screen::Home && rng() % 60 == 0) a.show(Screen::Tools);  // random presses seldom get that far down
         const ButtonEvent e = {static_cast<Button>(rng() % 5), rng() % 4 ? Press::Tap : Press::Hold};
+        const Screen was2 = a.screen();
         const Action act = a.onButton(e, m);
         follow(act);
-        if (act == Action::StartRecording) {
+        if (act == Action::StartRecording || act == Action::StartTalking) {
+            CHECK((act == Action::StartTalking) == (was2 == Screen::Muse));
             CHECK(!m.rec.busy());
             m.rec.phase = RecorderState::Starting;
         }
@@ -502,7 +508,7 @@ static void testRandomButtons(int seed) {
             const Place p = a.place();
             App woke;
             woke.restore(p);
-            if (a.screen() < Screen::Recording && a.screen() != Screen::BookMenu && a.screen() != Screen::Contents && a.screen() != Screen::TextSizes) CHECK(woke.screen() == a.screen());
+            if (a.screen() < Screen::Recording && a.screen() != Screen::BookMenu && a.screen() != Screen::MuseMenu && a.screen() != Screen::Contents && a.screen() != Screen::TextSizes) CHECK(woke.screen() == a.screen());
             a = woke;
             m.reading = {};
             requests.clear();
@@ -519,7 +525,7 @@ static void testRandomButtons(int seed) {
     printf("random buttons: %d notes opened, %d ticked, %d kept, %d deleted, %d books opened, %d pages turned\n", opened, ticked, kept, deleted, read, moved);
     CHECK(opened > 50 && ticked > 50 && kept > 10 && deleted > 10 && read > 100 && moved > 100);
     // From anywhere, holding the middle button leads home.
-    m.rec.phase = RecorderState::Off, m.portal = Portal::Off, m.soak.running = false, m.muse.phase = MusePhase::Ready;
+    m.rec.phase = RecorderState::Off, m.portal = Portal::Off, m.soak.running = false, m.muse.phase = MusePhase::Off;
     a.tick(m);
     for (int i = 0; i < 6; i++) a.onButton({Button::Middle, Press::Hold}, m);
     CHECK(a.screen() == Screen::Home);

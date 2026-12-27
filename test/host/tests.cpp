@@ -202,6 +202,10 @@ static void testMuse() {
 
     // An answer that starts before the acknowledgement, with someone else's mixed in.
     Turn a;
+    CHECK(feed(a, event("agent.status", R"("activity_code":"x")"), 1) && !a.busy());  // nothing was asked yet
+    CHECK(feed(a, "{\"type\":", 1, 4096));
+    a.begin();
+    CHECK(feed(a, "\"half a line\"}\n", 2));
     CHECK(feed(a, event("delta.message_start", R"("message_id":"r1","reply_to_message_id":"m1","session_id":"s")"), 100));
     CHECK(feed(a, event("delta.text_append", R"("message_id":"r1","text":"Hel")"), 100));
     CHECK(feed(a, event("delta.text_append", R"("message_id":"x1","reply_to_message_id":"other","text":"not for us")"), 100));
@@ -210,7 +214,8 @@ static void testMuse() {
     CHECK(a.text() == "Hel" && !a.complete(9000));
     CHECK(feed(a, event("delta.text_append", R"("message_id":"x1","text":"still not for us")"), 210));
     CHECK(feed(a, event("message.assistant", R"("message_id":"y","session_id":"elsewhere","content":"no")"), 210));
-    CHECK(feed(a, event("message.user", R"("message_id":"m1","content":"question")"), 210));
+    CHECK(feed(a, event("message.user", R"("message_id":"m1","content":"question\n[file:audio/wav a.wav]")"), 210) && a.heard() == "question");
+    CHECK(feed(a, event("message.user", R"("message_id":"m7","content":"from the phone")"), 210) && a.heard() == "question");
     CHECK(feed(a, event("agent.status", R"("activity_code":"thinking","reply_to_message_id":"m1")"), 215));
     CHECK(feed(a, event("delta.text_append", R"("message_id":"r1","text":"lo\u0007\u001b[2J")"), 220));
     CHECK(a.text() == "Hello[2J");
@@ -221,6 +226,7 @@ static void testMuse() {
     CHECK(feed(a, event("task.status", R"("status":"completed","reply_to_message_id":"m1")"), 400) && a.complete(400));
 
     Turn b;
+    b.begin();
     CHECK(!b.acknowledge("{}", 0) && !b.acknowledge("oops", 0));
     CHECK(b.acknowledge(R"({"result":{"message_id":"m"}})", 0));
     CHECK(!b.complete(60000));  // silence is not an answer
@@ -228,15 +234,33 @@ static void testMuse() {
     CHECK(feed(b, event("message.assistant", R"("id":"q","transcript":{"messages":[{"role":"user","content":[{"type":"text","text":"no"}]},{"role":"assistant","content":[{"type":"text","text":"Yes"}]}]})"), 5));
     CHECK(b.text() == "Yes");
     Turn e;
+    e.begin();
     e.acknowledge(R"({"message_id":"m"})", 0);
     feed(e, event("task.status", R"("status":"failed")"), 10);
     CHECK(!e.complete(9000) && !e.unanswered(100) && e.unanswered(9000));
     Turn f;
-    CHECK(!feed(f, std::string(300 * 1024, 'x'), 0, 4096));  // a line that never ends
+    f.begin();
+    CHECK(feed(f, std::string(600 * 1024, 'x') + "\n", 0, 4096));  // far too long: skipped
+    CHECK(f.acknowledge(R"({"message_id":"m"})", 0) && feed(f, event("message.assistant", R"("message_id":"q","content":"Fine")"), 5) && f.text() == "Fine");
+    f.end();
+    CHECK(feed(f, event("message.assistant", R"("message_id":"r","content":"Later")"), 5) && f.text() == "Fine");
     Turn g;
+    g.begin();
     bool ok = true;
-    for (int i = 0; i < 80 && ok; i++) ok = feed(g, event("agent.status", R"("activity_code":"idle")"), 0, 4096);
+    for (int i = 0; i < 1100 && ok; i++) ok = feed(g, event("agent.status", R"("activity_code":"idle")"), 0, 4096);
     CHECK(!ok);
+
+    std::string before, after;
+    voiceBody("gadget-1", before, after);
+    CHECK(before == R"({"node_id":"gadget-1","message":"","output_modality":"text","items":[{"type":"file","mime_type":"audio/wav","filename":"voice_note.wav","data_base64":")" && after == "\"}]}");
+
+    // The kept conversation.
+    Chat chat, again;
+    for (int i = 0; i < 25; i++) chat.add().you = "q" + std::to_string(i);
+    CHECK(chat.list.size() == Chat::kMax && chat.list[0].id == 6 && chat.find(25) && !chat.find(5));
+    chat.find(25)->muse = "Line\n\"two\" é", chat.find(25)->error = "why";
+    CHECK(Chat::unpack(chat.pack(), again) && again.list.size() == Chat::kMax && again.find(25)->muse == "Line\n\"two\" é" && again.find(25)->error == "why" && again.find(24)->you == "q23");
+    CHECK(!Chat::unpack("oops", again) && !Chat::unpack("{}", again) && Chat::unpack(R"({"chat":[{"id":3},{"id":2},{"id":"x"},7]})", again) && again.list.size() == 1);
 
     // WebSocket framing.
     const uint8_t mask[4] = {1, 2, 3, 4};
@@ -365,7 +389,7 @@ static void testApp() {
     m.rec.phase = RecorderState::Failed;
     CHECK(v.tick(m) == Action::None && v.screen() == Screen::Recording && v.onButton(tap(Button::Middle), m) == Action::None && v.screen() == Screen::Todos);
     v.show(Screen::Muse);
-    CHECK(v.onButton(hold(Button::Boot), m) == Action::None && v.screen() == Screen::Muse);
+    CHECK(v.onButton(hold(Button::Boot), m) == Action::None && v.screen() == Screen::Muse);  // not paired
     m = sample();
     // Deleting audio that isn't transcribed takes two presses.
     v.show(Screen::Recordings);
@@ -435,11 +459,59 @@ static void testMuseScreen() {
     CHECK(a.onButton(tap(Button::Middle), m) == Action::MuseConfirm);
     m.muse.phase = MusePhase::Stopping;
     CHECK(a.onButton(hold(Button::Middle), m) == Action::None);
-    m.muse.phase = MusePhase::Ready;
-    CHECK(a.onButton(tap(Button::Middle), m) == Action::MuseTest);
+    m.muse.phase = MusePhase::Off;
+    // Talking to it.
+    m.wifiOn = false;
+    CHECK(a.onButton(hold(Button::Boot), m) == Action::None);
+    m.wifiOn = true;
+    CHECK(a.onButton(hold(Button::Boot), m) == Action::StartTalking && a.screen() == Screen::Recording && a.withMuse());
+    m.rec.phase = RecorderState::Running;
+    CHECK(a.tick(m) == Action::None);
+    m.rec.phase = RecorderState::Done, m.rec.id = 1;
+    CHECK(a.tick(m) == Action::AskMuse && a.screen() == Screen::Muse && a.tick(m) == Action::None);
+    m.rec.phase = RecorderState::Off;
+    m.muse.waiting = true;
+    CHECK(a.onButton(hold(Button::Boot), m) == Action::None && a.idleLimitMs(m) == 12 * 60 * 1000);  // one at a time
+    m.muse.waiting = false;
+    // Pages, then the questions before it.
+    std::string text;
+    for (int i = 0; i < 60; i++) text += "A sentence that takes up some room on the page. ";
+    m.muse.talk = {layoutTalk(1, "First?", "Yes.", "", 1), layoutTalk(2, "Second?", text, "", 1)};
+    CHECK(m.muse.talk[0]->count() == 1 && m.muse.talk[1]->count() > 2);
+    const auto same = [&](const App& x, const App& y) {
+        std::vector<uint8_t> p(kFrameBytes), q(kFrameBytes);
+        Canvas c(p.data()), d(q.data());
+        x.render(c, m), y.render(d, m);
+        return p == q;
+    };
+    App top = a;
     a.onButton(tap(Button::Down), m);
-    CHECK(a.onButton(tap(Button::Middle), m) == Action::MusePair && a.selected() == 0);
-    CHECK(a.onButton(hold(Button::Middle), m) == Action::None && a.screen() == Screen::Home);
+    CHECK(!same(a, top));
+    a.onButton(tap(Button::Up), m);
+    CHECK(same(a, top));
+    a.onButton(tap(Button::Up), m);
+    const App older = a;
+    CHECK(!same(older, top));
+    a.onButton(tap(Button::Up), m);
+    CHECK(same(a, older));  // nothing before the first
+    a.onButton(tap(Button::Down), m);
+    CHECK(same(a, top));
+    // The menu.
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::MuseMenu && a.withMuse() && a.place().screen == static_cast<uint8_t>(Screen::Muse));
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Muse);
+    m.muse.failed = true;
+    a.onButton(tap(Button::Middle), m);
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::MuseRetry && a.screen() == Screen::Muse);
+    a.onButton(tap(Button::Middle), m);
+    a.onButton(tap(Button::Down), m);
+    a.onButton(tap(Button::Middle), m);
+    CHECK(a.screen() == Screen::TextSizes && a.withMuse() && a.onButton(hold(Button::Middle), m) == Action::SaveTextSize && a.screen() == Screen::MuseMenu);
+    for (int i = 0; i < 2; i++) a.onButton(tap(Button::Down), m);
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::None && a.onButton(tap(Button::Middle), m) == Action::MuseClear && a.screen() == Screen::Muse);
+    a.onButton(tap(Button::Middle), m);
+    for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
+    CHECK(a.onButton(tap(Button::Middle), m) == Action::MusePair && a.screen() == Screen::Muse);
+    CHECK(a.onButton(hold(Button::Middle), m) == Action::None && a.screen() == Screen::Home && !a.withMuse());
 }
 
 static void save(const std::string& dir, const char* name, const App& a, const Model& m) {
@@ -563,15 +635,36 @@ static void pictures(const std::string& dir) {
     save(dir, "16-muse-pairing", u, m);
     m.muse.phase = MusePhase::Confirm;
     save(dir, "17-muse-confirm", u, m);
-    m.muse.phase = MusePhase::Ready;
-    m.muse.note = "Muse didn't answer in time. Check your Muse chat on your phone, then try again.";
+    m.muse.phase = MusePhase::Off;
+    m.muse.note = "Muse isn't waking up. Open the Muse app, then try again.";
+    m.muse.failed = true;
     save(dir, "18-muse-failed", u, m);
-    m.muse = {MusePhase::Answered, "", "", 14, 171, 118};
-    for (int i = 0; i < 12; i++) m.muse.reply += "Hello from Muse, your inkpad is connected. ";
+    m.muse = {};
+    m.muse.phase = MusePhase::Online;
+    m.muse.talk = {layoutTalk(1, "What's a quick dinner with eggs and spinach?", "Try a **spinach omelette**. Cook the spinach first until it wilts, then set it aside.\n\n1. Beat three eggs\n2. Add spinach and cheese\n3. Fold once the edges are firm\n\nIt takes about ten minutes.", "", 1)};
     save(dir, "19-muse-answer", u, m);
-    m.muse.phase = MusePhase::Testing;
-    m.muse.note = "Waiting for the answer…";
-    save(dir, "20-muse-testing", u, m);
+    std::string answer;
+    for (int i = 0; i < 12; i++) answer += "Hello from Muse, your inkpad is connected. ";
+    m.muse.talk.push_back(layoutTalk(2, "And one that is long?", answer + "\n\n## More\n" + answer, "", 1));
+    save(dir, "46-muse-long", u, m);
+    u.onButton(tap(Button::Up), m);
+    save(dir, "47-muse-older", u, m);
+    u.onButton(tap(Button::Down), m);
+    m.muse.talk.push_back(layoutTalk(3, "(a spoken message)", "", "", 1));
+    m.muse.phase = MusePhase::Waking, m.muse.waiting = true;
+    save(dir, "20-muse-waking", u, m);
+    m.muse.talk.back() = layoutTalk(3, "(a spoken message)", "", "The connection dropped while Muse was answering. Look in the Muse app on your phone.", 1);
+    m.muse.phase = MusePhase::Online, m.muse.waiting = false, m.muse.failed = true;
+    save(dir, "48-muse-error", u, m);
+    u.onButton(tap(Button::Middle), m);
+    save(dir, "49-muse-menu", u, m);
+    m.muse.talk.clear();
+    u.show(Screen::Muse);
+    save(dir, "50-muse-empty", u, m);
+    u.onButton(hold(Button::Boot), m);
+    m.rec.phase = RecorderState::Running, m.rec.seconds = 7;
+    save(dir, "51-muse-talking", u, m);
+    m = sample();
     // Books
     auto shelf = std::make_shared<books::Shelf>();
     shelf->adopt({{"walden.epub", 1}, {"Austen/pride.epub", 1}, {"Guides/router.md", 1}, {"broken.epub", 1}, {"alice.epub", 1}});

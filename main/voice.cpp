@@ -22,7 +22,7 @@ constexpr size_t kRing = 256 * 1024;   // 8 seconds, for when the card is slow
 constexpr size_t kPiece = 64 * 1024;   // written every 2 seconds
 constexpr int64_t kClockSet = 1600000000;
 
-enum class Job : uint8_t { Record, Play };
+enum class Job : uint8_t { Record, Talk, Play };
 struct Item {
     Job job;
     int64_t id;
@@ -75,6 +75,7 @@ void beep(int hz) {
 // The microphone task only moves samples to memory, so nothing is lost while the card is busy.
 struct Mic {
     StreamBufferHandle_t ring;
+    int limit = voice::kMaxSeconds;
     std::atomic<bool> stop{false}, ended{false};
     std::atomic<int> lost{0}, peak{0};
     std::atomic<bool> fault{false};
@@ -91,7 +92,7 @@ void micTask(void* p) {
     int up = 0;
     int64_t samples = 0;
     int skip = voice::kRate / 10;  // the chip needs a moment to settle
-    while (buf && !m.stop && samples < static_cast<int64_t>(voice::kMaxSeconds) * voice::kRate) {
+    while (buf && !m.stop && samples < static_cast<int64_t>(m.limit) * voice::kRate) {
         const size_t n = audio::read(buf, 512);
         if (!n) {
             m.fault = true;
@@ -116,7 +117,7 @@ void micTask(void* p) {
     vTaskDelete(nullptr);
 }
 
-void record() {
+void record(bool talk) {
     int total = 0, space = 0;
     if (!sd::mount()) return show(RecorderState::Failed, 0, "No SD card found. Turn inkpad off, insert one, then turn it on.");
     if (sd::space(&total, &space) && space < 20) return show(RecorderState::Failed, 0, "The SD card is full.");
@@ -124,7 +125,9 @@ void record() {
     const int64_t when = id > kClockSet ? id : 0;
     {
         std::lock_guard lock(s_mutex);
-        if (!s_loaded) {
+        if (talk) {
+            id = 1;
+        } else if (!s_loaded) {
             s_rec = {RecorderState::Failed, 0, 0, "inkpad is still reading the SD card. Try again in a moment."};
             id = 0;
         } else if (!s_list.list.empty()) {
@@ -132,9 +135,10 @@ void record() {
         } else if (!when) id = 1;
     }
     if (!id) return post(Msg::Changed), void();
-    const std::string path = kFolder + "/" + std::to_string(id) + ".wav";
+    const std::string path = talk ? voicebox::kTalkFile : kFolder + "/" + std::to_string(id) + ".wav";
     auto* piece = static_cast<uint8_t*>(heap_caps_malloc(kPiece, MALLOC_CAP_SPIRAM));
     Mic mic;
+    if (talk) mic.limit = voice::kMaxTalkSeconds;
     mic.ring = xStreamBufferCreateWithCaps(kRing, 1, MALLOC_CAP_SPIRAM);
     const auto finish = [&] {
         if (mic.ring) vStreamBufferDeleteWithCaps(mic.ring);
@@ -190,6 +194,11 @@ void record() {
                                               : "That was too short. Hold BOOT until you have finished talking.");
     }
     sd::overwrite(path, 0, voice::wavHeader(bytes));
+    if (talk) {
+        if (written) return show(RecorderState::Done, seconds, "", id);
+        sd::remove(path);  // never send half a question
+        return show(RecorderState::Failed, 0, "The SD card stopped working or is full.");
+    }
     voice::Recording r;
     r.id = id, r.when = when, r.seconds = seconds;
     {
@@ -233,7 +242,7 @@ void audioTask(void*) {
     Item i;
     while (true) {
         if (xQueueReceive(s_queue, &i, portMAX_DELAY) != pdTRUE) continue;
-        if (i.job == Job::Record) record();
+        if (i.job != Job::Play) record(i.job == Job::Talk);
         else play(i.id);
     }
 }
@@ -328,7 +337,8 @@ voicebox::View voicebox::view() {
     return {s_shown, s_rec, s_playing, s_working};
 }
 
-void voicebox::startRecording() {
+namespace {
+void start(Job job) {
     s_stopPlaying = true;
     {
         std::lock_guard lock(s_mutex);
@@ -336,9 +346,12 @@ void voicebox::startRecording() {
         s_rec = {RecorderState::Starting, 0, 0, ""};
         s_asking = 0;
     }
-    const Item i = {Job::Record, 0};
+    const Item i = {job, 0};
     if (xQueueSend(s_queue, &i, 0) != pdTRUE) show(RecorderState::Failed, 0, "inkpad is busy. Try again.");
 }
+}  // namespace
+void voicebox::startRecording() { start(Job::Record); }
+void voicebox::startTalking() { start(Job::Talk); }
 
 void voicebox::keep(int64_t id, voice::Kind k) {
     edit(id, [&](voice::Recording& r) {

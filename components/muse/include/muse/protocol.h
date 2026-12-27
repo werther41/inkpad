@@ -27,6 +27,8 @@ bool validGadgetToken(const std::string& s);
 std::string registerMessage(const std::string& requestId, const std::string& node, const std::string& version);
 std::string refuseMessage(const std::string& invokeId);
 std::string chatBody(const std::string& node, const std::string& text);
+// A spoken message: these two, with a WAV file in base64 in between. Muse writes down what was said itself.
+void voiceBody(const std::string& node, std::string& before, std::string& after);
 std::string withLength(const std::string& json);  // control messages start with their length
 
 // Reads the control stream.
@@ -44,14 +46,19 @@ private:
     std::string id_, buf_;
 };
 
-// Follows the answer to one message among everything happening in the chat.
+// Follows the answers in the chat, one question at a time, among everything else that happens there.
 class Turn {
 public:
+    void begin();  // just before asking. What arrives between questions is skipped.
+    void end() { asking_ = false; }
     bool feed(const uint8_t* data, size_t len, uint32_t nowMs);  // chat events; false: unreadable, give up
     bool acknowledge(const std::string& json, uint32_t nowMs);   // the answer to sending the message
     bool complete(uint32_t nowMs) const;
     bool unanswered(uint32_t nowMs) const;  // Muse finished without saying anything
     std::string text() const;
+    const std::string& heard() const { return heard_; }  // what Muse understood of a spoken message
+    bool busy() const { return busy_; }
+    uint32_t last() const { return last_; }  // when something last happened
 
 private:
     struct Reply {
@@ -60,13 +67,28 @@ private:
     };
     void line(const std::string& json, uint32_t nowMs);
     Reply* find(const std::string& id);
-    std::string buf_, session_;
+    std::string buf_, session_, heard_;
     std::string held_;  // lines that arrived before the acknowledgement; one block, so it lands in external memory
     int heldLines_ = 0;
     std::set<std::string> mine_, ignored_;
     std::vector<Reply> replies_;
-    bool acked_ = false, busy_ = false, finished_ = false, overflow_ = false;
+    bool asking_ = false, skipping_ = false, acked_ = false, busy_ = false, finished_ = false, overflow_ = false;
     uint32_t last_ = 0;
+};
+
+// The conversation as inkpad shows and keeps it.
+struct Exchange {
+    int64_t id = 0;
+    bool spoken = true;
+    std::string you, muse, error;  // you: empty until Muse has written it down
+};
+struct Chat {
+    std::vector<Exchange> list;  // oldest first
+    static constexpr size_t kMax = 20;
+    Exchange& add();             // the oldest goes when there are too many
+    Exchange* find(int64_t id);
+    std::string pack() const;
+    static bool unpack(const std::string& s, Chat& out);
 };
 
 // WebSocket framing.

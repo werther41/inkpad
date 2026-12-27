@@ -3,8 +3,8 @@
 Personal firmware for the Waveshare ESP32-S3-ePaper-3.97. The plan and decisions are in
 [docs/plan.md](docs/plan.md).
 
-**Now: step 5**, books ([docs/books.md](docs/books.md)), on top of voice notes ([docs/voice.md](docs/voice.md)), notes and todos ([docs/notes.md](docs/notes.md)), the Muse connection test
-([docs/muse.md](docs/muse.md)) and step 1: screen, buttons, SD card,
+**Now: step 6**, talking to Muse ([docs/muse.md](docs/muse.md)), on top of books ([docs/books.md](docs/books.md)), voice notes ([docs/voice.md](docs/voice.md)),
+notes and todos ([docs/notes.md](docs/notes.md)) and step 1: screen, buttons, SD card,
 Wi-Fi setup, sleep, power off, and a stability test.
 
 ## Build and test

@@ -43,5 +43,7 @@ extern const Font* const kBodyFonts[kTextSizes];
 std::shared_ptr<const Document> layoutNote(int64_t id, const std::string& path, const std::string& changed, const std::string& markdown, int size);
 // chapters: number and anchor of those that begin in this section
 std::shared_ptr<const BookPart> layoutBook(int64_t id, int section, const Blocks& blocks, const std::vector<std::pair<int, std::string>>& chapters, int size);
+// One question to Muse and its answer. Any of the texts may be empty.
+std::shared_ptr<const Document> layoutTalk(int64_t id, const std::string& you, const std::string& muse, const std::string& error, int size);
 void drawPage(Canvas& c, const Document& d, int page);
 void checkbox(Canvas& c, int x, int y, int side, bool done, bool black = true);  // y is the middle

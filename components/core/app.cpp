@@ -14,7 +14,7 @@ struct HomeRow {
 };
 constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Recordings", Screen::Recordings}, {"Books", Screen::Books}, {"Muse", Screen::Muse}, {"Setup", Screen::Setup}};
 constexpr HomeRow kTools[] = {{"Stability test", Screen::Soak}, {"Screen test", Screen::NavTest}, {"Device check", Screen::Check}};
-constexpr int kHomeRows = 6, kToolRows = 3, kSetupRows = 6, kRecent = 4, kBookRows = 4;
+constexpr int kHomeRows = 6, kToolRows = 3, kSetupRows = 6, kRecent = 4, kBookRows = 4, kMuseRows = 4;
 constexpr int64_t kChooseMs = 30 * 1000;
 enum Row { OpenNoteRow, PlayRow, KindRow, TryRow, DeleteRow };
 
@@ -223,7 +223,7 @@ void drawHome(Canvas& c, const Model& m, int sel) {
     const int total = m.library ? static_cast<int>(m.library->notes.size()) : 0;
     const std::string right[] = {open ? num(open) + " open" : "", total ? num(total) + (total == 1 ? " note" : " notes") : "",
                                  m.recordings && m.recordings->waiting() ? num(m.recordings->waiting()) + " waiting" : "",
-                                 lastBook(m), "",
+                                 lastBook(m), m.muse.waiting ? "Waiting" : m.muse.unseen ? "New answer" : "",
                                  m.crashReports ? num(m.crashReports) + (m.crashReports == 1 ? " crash report" : " crash reports") : ""};
     for (int i = 0; i < kHomeRows; i++, y += 62) menuRow(c, y, kHome[i].name, right[i], i == sel);
     if (!m.sync.notice.empty()) paragraph(c, 702, ellipsize(m.sync.notice, fonts::r24, 2 * (kWidth - 2 * M) - 80), fonts::r24, 29);
@@ -442,61 +442,16 @@ void drawSetup(Canvas& c, const Model& m, int sel) {
     hints(c, {"Up/Down: move", "Press: select", "Hold: back"});
 }
 
-void drawMuse(Canvas& c, const Model& m, int sel) {
-    const MuseState& u = m.muse;
-    title(c, "Muse test");
-    int y = 142;
-    if (u.phase == MusePhase::Confirm) {
-        y = paragraph(c, y, "A phone wants to connect inkpad to your Muse account.");
-        y = paragraph(c, y + 16, "Only continue if you just asked for this in the Muse app.", fonts::b26);
-        menuRow(c, y + 44, "Press to connect", "", true);
-        hints(c, {"Press: connect", "Hold: cancel"});
-        return;
-    }
-    if (u.busy()) {
-        const char* what = u.phase == MusePhase::Pairing ? "Waiting for your phone" : u.phase == MusePhase::Saving ? "Connecting to Muse"
-                         : u.phase == MusePhase::Stopping ? "Stopping" : "Asking Muse";
-        c.text(M, y + 4, what, fonts::b34);
-        y = paragraph(c, y + 58, u.note);
-        if (u.phase == MusePhase::Pairing)
-            paragraph(c, y + 16, "Keep the phone close by. Wi-Fi is off until this is done.");
-        if (u.phase == MusePhase::Stopping) hints(c, {"Please wait"});
-        else hints(c, {"Hold middle button: cancel"});
-        return;
-    }
-    if (u.phase == MusePhase::NoToken) {
-        y = paragraph(c, y, "First add your Muse gadget token. It starts with mgst_");
-        paragraph(c, y + 16, "Go to Setup, open the setup page, and paste it there. You can leave the Wi-Fi password empty to keep it.");
-        hints(c, {"Hold middle button: back"});
-        return;
-    }
-    if (!u.note.empty()) y = paragraph(c, y, u.note, fonts::b26) + 8;
-    if (u.phase == MusePhase::Answered) {
-        const int bottom = 470;  // the facts and the menu need the rest
-        const auto lines = wrapText(u.reply, fonts::r30, kWidth - 2 * M);
-        for (size_t i = 0; i < lines.size(); i++, y += 38) {
-            const bool cut = y + 38 > bottom && i + 1 < lines.size();
-            c.text(M, y, cut ? ellipsize(lines[i] + " …", fonts::r30, kWidth - 2 * M) : lines[i], fonts::r30);
-            if (cut) break;
-        }
-        y = 520;
-        fact(c, y, "Answer took", num(u.seconds) + " s");
-        fact(c, y + 38, "Memory before", num(u.freeBeforeKb) + " KB");
-        fact(c, y + 76, "Lowest during", num(u.freeLowKb) + " KB");
-        y += 98;
-    } else if (u.phase == MusePhase::NotPaired) {
-        y = paragraph(c, y, "Open the Muse app on your phone, choose to add a device, then start here.");
-    } else {
-        y = paragraph(c, y, "Connected to your account. The test sends one short message, which will also show in your Muse chat.");
-    }
-    if (u.phase == MusePhase::NotPaired) {
-        menuRow(c, y + 48, "Connect to Muse", "", true);
-        hints(c, {"Press: start", "Hold: back"});
-    } else {
-        menuRow(c, y + 40, "Send test message", "", sel == 0);
-        menuRow(c, y + 104, "Connect again", "", sel == 1);
-        hints(c, {"Up/Down: move", "Press: select", "Hold: back"});
-    }
+void drawMuseMenu(Canvas& c, const Model& m, int sel, bool sure) {
+    title(c, "Muse");
+    const std::string right[] = {"", kSizeNames[std::clamp(m.textSize, 0, 3)], "", ""};
+    const char* const names[] = {m.muse.failed ? "Try again" : "Back to the chat", "Text size", sure && sel == 2 ? "Press again to clear" : "Clear this chat", "Pair again"};
+    int y = 150;
+    for (int i = 0; i < kMuseRows; i++, y += 66) menuRow(c, y, names[i], right[i], i == sel);
+    y += 6;
+    if (sel == 2) paragraph(c, y, "Clears it on inkpad only. Your Muse app keeps everything.");
+    if (sel == 3) paragraph(c, y, "Only needed if you removed inkpad in the Muse app, or want to use another account.");
+    hints(c, {"Up/Down: move", "Press: select", "Hold: back"});
 }
 
 void drawPowerMenu(Canvas& c, const Model& m, int sel) {
@@ -532,7 +487,7 @@ void drawStandby(Canvas& c, const Model& m) {
 }  // namespace
 
 const char* screenName(Screen s) {
-    static const char* const names[] = {"Home", "Todos", "Notes", "Folder", "Note", "Recordings", "Recording details", "Books", "Reading", "Book menu", "Contents", "Muse", "Setup", "Tests", "Stability test", "Screen test",
+    static const char* const names[] = {"Home", "Todos", "Notes", "Folder", "Note", "Recordings", "Recording details", "Books", "Reading", "Book menu", "Contents", "Muse", "Muse menu", "Setup", "Tests", "Stability test", "Screen test",
                                         "Device check", "Text size", "Recording", "Recording saved", "Power menu", "Standby", "Powered off", "Battery empty"};
     return names[static_cast<int>(s)];
 }
@@ -625,6 +580,89 @@ void App::drawNote(Canvas& c, const Model& m) const {
     c.fill(0, 46, kWidth, 2);
     drawPage(c, *m.doc, page);
     hints(c, {"Up/Down: page", "Hold: back"});
+}
+
+// ---- Muse ----
+
+bool App::withMuse() const {
+    const auto muse = [](Screen s) { return s == Screen::Muse || s == Screen::MuseMenu; };
+    return muse(screen_) || (screen_ == Screen::Recording && muse(recFrom_)) || (screen_ == Screen::TextSizes && muse(sizeFrom_)) || (screen_ == Screen::PowerMenu && muse(before_));
+}
+
+int App::talkIndex(const Model& m) const {
+    const int count = static_cast<int>(m.muse.talk.size());
+    for (int i = 0; i < count && talk_; i++)
+        if (m.muse.talk[i]->id == talk_) return i;
+    return count - 1;
+}
+
+void App::drawMuse(Canvas& c, const Model& m) const {
+    const MuseState& u = m.muse;
+    int y = 142;
+    if (u.phase == MusePhase::Confirm) {
+        title(c, "Muse");
+        y = paragraph(c, y, "A phone wants to connect inkpad to your Muse account.");
+        y = paragraph(c, y + 16, "Only continue if you just asked for this in the Muse app.", fonts::b26);
+        menuRow(c, y + 44, "Press to connect", "", true);
+        hints(c, {"Press: connect", "Hold: cancel"});
+        return;
+    }
+    if (u.pairing()) {
+        title(c, "Muse");
+        c.text(M, y + 4, u.phase == MusePhase::Pairing ? "Waiting for your phone" : u.phase == MusePhase::Saving ? "Connecting to Muse" : "Stopping", fonts::b34);
+        y = paragraph(c, y + 58, u.note);
+        if (u.phase == MusePhase::Pairing) paragraph(c, y + 16, "Keep the phone close by. Wi-Fi is off until this is done.");
+        if (u.phase == MusePhase::Stopping) hints(c, {"Please wait"});
+        else hints(c, {"Hold middle button: cancel"});
+        return;
+    }
+    if (u.phase == MusePhase::NoToken) {
+        title(c, "Muse");
+        y = paragraph(c, y, "First add your Muse gadget token. It starts with mgst_");
+        paragraph(c, y + 16, "Go to Setup, open the setup page, and paste it there. You can leave the Wi-Fi password empty to keep it.");
+        hints(c, {"Hold middle button: back"});
+        return;
+    }
+    if (u.phase == MusePhase::NotPaired) {
+        title(c, "Muse");
+        if (!u.note.empty()) y = paragraph(c, y, u.note, fonts::b26) + 8;
+        y = paragraph(c, y, "Open the Muse app on your phone, choose to add a device, then start here.");
+        menuRow(c, y + 48, "Connect to Muse", "", true);
+        hints(c, {"Press: start", "Hold: back"});
+        return;
+    }
+    const int at = talkIndex(m);
+    if (at < 0) {
+        title(c, "Muse");
+        y = paragraph(c, y, "Ask Muse anything. Its answers appear here, and in the Muse app too.");
+        paragraph(c, y + 16, "Muse can't see your notes, and can't control inkpad.");
+    } else {
+        const Document& d = *u.talk[at];
+        const int page = std::clamp(talkPage_, 0, d.count() - 1), count = static_cast<int>(u.talk.size());
+        const std::string place = (d.count() > 1 ? "Page " + num(page + 1) + " of " + num(d.count()) : "") +
+                                  (at + 1 < count ? std::string(d.count() > 1 ? ", " : "") + num(count - 1 - at) + " newer" : "");
+        title(c, "Muse", place);
+        drawPage(c, d, page);
+    }
+    // What is going on, or what to do.
+    const bool offline = m.wifi == Wifi::Failed || m.wifi == Wifi::NotSetUp;
+    const std::string now = !m.wifiOn ? "Wi-Fi is off. Turn it on in Setup."
+                          : u.phase == MusePhase::Waking   ? "Waking Muse…"
+                          : u.phase == MusePhase::Sending  ? "Sending…"
+                          : u.phase == MusePhase::Thinking ? "Muse is thinking…"
+                          : u.waiting                      ? "Connecting…"
+                          : !u.note.empty()                ? u.note
+                          : offline                        ? "No Wi-Fi connection."
+                                                           : "Hold BOOT to talk to Muse";
+    const int top = kHeight - 126;
+    c.frame(M, top, kWidth - 2 * M, 66, 3);
+    if (textWidth(now, fonts::b30) <= kWidth - 2 * M - 30) c.text(kWidth / 2, top + 33, now, fonts::b30, Align::Center);
+    else {
+        auto lines = wrapText(now, fonts::b24, kWidth - 2 * M - 24);
+        if (lines.size() > 2) lines.resize(2), lines[1] = ellipsize(lines[1] + " …", fonts::b24, kWidth - 2 * M - 24);
+        for (size_t i = 0; i < lines.size(); i++) c.text(kWidth / 2, top + (lines.size() == 1 ? 33 : 20 + 27 * static_cast<int>(i)), lines[i], fonts::b24, Align::Center);
+    }
+    hints(c, {"Up/Down: page", "Press: menu", "Hold: back"});
 }
 
 // ---- Books ----
@@ -840,10 +878,11 @@ void App::drawRecording(Canvas& c, const Model& m) const {
     for (int dy = -17; dy <= 17; dy++)
         for (int dx = -17; dx <= 17; dx++)
             if (dx * dx + dy * dy <= 17 * 17) c.set(kWidth / 2 + dx, 250 + dy, false);
-    c.text(kWidth / 2, 322, r.phase == RecorderState::Saving ? "Saving" : "Recording", fonts::b42, Align::Center, false);
+    const bool muse = recFrom_ == Screen::Muse;
+    c.text(kWidth / 2, 322, r.phase == RecorderState::Saving ? "Saving" : muse ? "Talk to Muse" : "Recording", fonts::b42, Align::Center, false);
     c.text(kWidth / 2, 402, clockText(shownSeconds(r.seconds)), fonts::r44, Align::Center, false);
-    c.text(kWidth / 2, 540, "Release BOOT to stop", fonts::b30, Align::Center);
-    c.text(kWidth / 2, 590, "5 minute limit", fonts::r26, Align::Center);
+    c.text(kWidth / 2, 540, muse ? "Release BOOT to send" : "Release BOOT to stop", fonts::b30, Align::Center);
+    c.text(kWidth / 2, 590, muse ? "20 second limit" : "5 minute limit", fonts::r26, Align::Center);
 }
 
 void App::drawRecorded(Canvas& c, const Model& m) const {
@@ -999,6 +1038,7 @@ Place App::place() const {
     Place p;
     const auto shown = [&](Screen x) { return x == Screen::Recording || x == Screen::Recorded ? recFrom_ : x; };
     Screen s = shown(screen_ == Screen::PowerMenu ? before_ : screen_);
+    if (s == Screen::MuseMenu || (s == Screen::TextSizes && sizeFrom_ == Screen::MuseMenu)) s = Screen::Muse;
     if (s == Screen::BookMenu || s == Screen::Contents || (s == Screen::TextSizes && sizeFrom_ == Screen::Reading)) s = Screen::Reading;
     p.screen = static_cast<uint8_t>(s);
     p.from = static_cast<uint8_t>(from_);
@@ -1023,13 +1063,14 @@ void App::restore(const Place& p) {
     from_ = from;
     note_ = p.note, recording_ = p.recording;
     book_ = p.book, section_ = p.section, offset_ = p.offset;  // tick() opens it
-    show(s == Screen::Reading && !book_ ? Screen::Books : s == Screen::BookMenu || s == Screen::Contents ? Screen::Reading : s);
+    show(s == Screen::Reading && !book_ ? Screen::Books : s == Screen::BookMenu || s == Screen::Contents ? Screen::Reading : s == Screen::MuseMenu ? Screen::Muse : s);
     page_ = p.page;
 }
 
 uint32_t App::idleLimitMs(const Model& m) const {
     if (m.soak.running || m.nav.running || m.rec.busy() || m.playing) return 0;
-    if (m.portal == Portal::Open || m.portal == Portal::Opening || m.muse.busy()) return 10 * kMinute;
+    if (m.portal == Portal::Open || m.portal == Portal::Opening || m.muse.pairing()) return 10 * kMinute;
+    if (m.muse.waiting) return 12 * kMinute;  // Muse can work for a while
     if (m.sync.state == Sync::Running || m.transcribing) return 45 * kMinute;  // the first sync can take a while
     return (screen_ == Screen::Note || screen_ == Screen::Reading ? 15 : 5) * kMinute;
 }
@@ -1044,12 +1085,13 @@ Action App::open(int64_t id, Screen from) {
 
 Action App::record(const Model& m) {
     // Not where the microphone, the memory or the button itself is needed for something else.
-    if (screen_ == Screen::Check || screen_ == Screen::PowerMenu || screen_ == Screen::Muse || m.muse.busy() || m.soak.running || m.nav.running ||
+    if (screen_ == Screen::Check || screen_ == Screen::PowerMenu || screen_ == Screen::MuseMenu || m.muse.pairing() || m.soak.running || m.nav.running ||
         m.portal == Portal::Open || m.portal == Portal::Opening || m.rec.busy())
         return Action::None;
+    if (screen_ == Screen::Muse && (!m.muse.paired() || m.muse.waiting || !m.wifiOn)) return Action::None;
     if (screen_ != Screen::Recording && screen_ != Screen::Recorded) recFrom_ = screen_, recFromSel_ = sel_;
     show(Screen::Recording);
-    return Action::StartRecording;
+    return recFrom_ == Screen::Muse ? Action::StartTalking : Action::StartRecording;
 }
 
 Action App::keep(voice::Kind k) {
@@ -1077,6 +1119,11 @@ Action App::tick(const Model& m) {
             return Action::BookMoved;
         }
     }
+    if (screen_ == Screen::Recording && m.rec.phase == RecorderState::Done && recFrom_ == Screen::Muse) {
+        leaveRecorder();
+        talk_ = 0, talkPage_ = 0;
+        return Action::AskMuse;
+    }
     if (screen_ == Screen::Recording && m.rec.phase == RecorderState::Done) {
         recording_ = m.rec.id;
         askedAt_ = m.up;
@@ -1094,6 +1141,7 @@ Action App::select(const Model& m) {
         case Screen::Home:
             homeSel_ = sel_;
             if (kHome[sel_].screen == Screen::Notes) listSel_ = 0;
+            if (kHome[sel_].screen == Screen::Muse) talk_ = 0, talkPage_ = 0;
             if (kHome[sel_].screen == Screen::Books) shelfSel_ = 0, shelfKey_ = 0;
             show(kHome[homeSel_].screen);
             return screen_ == Screen::Books ? Action::ListBooks : Action::None;
@@ -1215,16 +1263,35 @@ Action App::select(const Model& m) {
         case Screen::Soak: return m.soak.running || !m.sdOk ? Action::None : Action::StartSoak;
         case Screen::NavTest: return m.nav.running || m.soak.running ? Action::None : Action::StartNavTest;
         case Screen::Muse:
-            switch (m.muse.phase) {
-                case MusePhase::Confirm: return Action::MuseConfirm;
-                case MusePhase::NotPaired: return Action::MusePair;
-                case MusePhase::Ready:
-                case MusePhase::Answered: {
-                    const bool again = sel_ == 1;
-                    sel_ = 0;
-                    return again ? Action::MusePair : Action::MuseTest;
+            if (m.muse.phase == MusePhase::Confirm) return Action::MuseConfirm;
+            if (m.muse.phase == MusePhase::NotPaired) return Action::MusePair;
+            if (m.muse.paired() && !m.muse.pairing()) show(Screen::MuseMenu);
+            return Action::None;
+        case Screen::MuseMenu:
+            if (sel_ == 1) {
+                size_ = std::clamp(m.textSize, 0, kTextSizes - 1);
+                sizeFrom_ = Screen::MuseMenu;
+                show(Screen::TextSizes);
+                return Action::None;
+            }
+            if (sel_ == 2) {
+                if (m.muse.waiting) return Action::None;
+                if (!sure_) {
+                    sure_ = true;
+                    return Action::None;
                 }
-                default: return Action::None;
+                show(Screen::Muse);
+                return Action::MuseClear;
+            }
+            if (sel_ == 3 && !m.wifiOn) {
+                show(Screen::Muse);  // which says why
+                return Action::None;
+            }
+            {
+                const bool pair = sel_ == 3;
+                show(Screen::Muse);
+                if (!pair && m.muse.failed) talk_ = 0, talkPage_ = 0;
+                return pair ? Action::MusePair : m.muse.failed ? Action::MuseRetry : Action::None;
             }
         case Screen::PowerMenu:
             if (sel_ == 1) return Action::PowerOff;
@@ -1249,6 +1316,7 @@ Action App::back(const Model& m) {
         case Screen::BookMenu:
         case Screen::Contents: show(Screen::Reading); return Action::None;
         case Screen::Folder: show(Screen::Notes); return Action::None;
+        case Screen::MuseMenu: show(Screen::Muse); return Action::None;
         case Screen::OneRecording: show(Screen::Recordings); return m.playing ? Action::StopPlaying : Action::None;
         case Screen::Recordings: recSel_ = 0; break;
         case Screen::Recorded: return keep(voice::Kind::Note);
@@ -1261,7 +1329,7 @@ Action App::back(const Model& m) {
             setupSel_ = 0;
             break;
         case Screen::Muse:
-            if (m.muse.busy()) return m.muse.phase == MusePhase::Stopping ? Action::None : Action::MuseCancel;
+            if (m.muse.pairing()) return m.muse.phase == MusePhase::Stopping ? Action::None : Action::MuseCancel;
             break;
         case Screen::PowerMenu:
             screen_ = before_;
@@ -1305,7 +1373,18 @@ void App::move(int step, const Model& m) {
             if (m.portal == Portal::Off || m.portal == Portal::Failed) within(kSetupRows), setupSel_ = sel_;
             break;
         case Screen::Muse:
-            if (!m.muse.busy()) within(2);
+            if (const int at = talkIndex(m); at >= 0 && !m.muse.pairing()) {  // past the last page comes the next question, and back
+                const int pages = m.muse.talk[at]->count(), page = std::clamp(talkPage_, 0, pages - 1) + step, next = at + step;
+                if (page >= 0 && page < pages) talkPage_ = page;
+                else if (next >= 0 && next < static_cast<int>(m.muse.talk.size())) {
+                    talk_ = next + 1 == static_cast<int>(m.muse.talk.size()) ? 0 : m.muse.talk[next]->id;
+                    talkPage_ = step > 0 ? 0 : m.muse.talk[next]->count() - 1;
+                }
+            }
+            break;
+        case Screen::MuseMenu:
+            sure_ = false;
+            within(kMuseRows);
             break;
         case Screen::TextSizes: size_ = std::clamp(size_ + step, 0, kTextSizes - 1); break;
         case Screen::Todos: {
@@ -1407,7 +1486,8 @@ void App::render(Canvas& c, const Model& m) const {
         case Screen::NavTest: drawNavTest(c, m); break;
         case Screen::Check: drawCheck(c, m, presses_, bootHeld_); break;
         case Screen::TextSizes: drawSizes(c, size_); break;
-        case Screen::Muse: drawMuse(c, m, sel_); break;
+        case Screen::Muse: drawMuse(c, m); break;
+        case Screen::MuseMenu: drawMuseMenu(c, m, sel_, sure_); break;
         case Screen::Setup: drawSetup(c, m, sel_); break;
         case Screen::Tools: drawTools(c, m, sel_); break;
         case Screen::PowerMenu: drawPowerMenu(c, m, sel_); break;

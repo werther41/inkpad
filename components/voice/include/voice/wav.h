@@ -5,7 +5,7 @@
 #include <string>
 
 namespace voice {
-constexpr int kRate = 16000, kBytesPerSecond = kRate * 2, kMaxSeconds = 5 * 60;
+constexpr int kRate = 16000, kBytesPerSecond = kRate * 2, kMaxSeconds = 5 * 60, kMaxTalkSeconds = 20;  // to Muse: its own gadgets never send more
 constexpr size_t kWavHeader = 44;
 std::string wavHeader(uint32_t audioBytes);  // 16 kHz, mono, 16 bits
 

@@ -91,6 +91,8 @@ struct View {
 void init(bool beeps);
 View view();
 void startRecording();  // ends by itself when BOOT is let go
+void startTalking();    // the same, for Muse: kept in kTalkFile only, and not in the list
+constexpr const char* kTalkFile = "/sd/inkpad/muse.wav";
 void play(int64_t id);
 void stopPlaying();
 void setBeeps(bool on);
@@ -142,6 +144,7 @@ void saveBeeps(bool on);
 void switchWifi(bool on);  // remembered through sleep and power off
 void recordingsChanged(bool send);       // saves the list, and perhaps sends what is waiting
 void recordingRemoved(int64_t id);
+void clearMuse();
 void listBooks();                            // looks at what is on the card now
 void openBook(const App::BookRequest& r, int textSize);  // the answer is in view().reading
 void bookMoved(const App::BookPlace& p);     // remembered at once, saved a little later
@@ -156,16 +159,23 @@ NavTest snapshot();
 void answered(Screen s);  // the main task calls this after drawing the result of a press
 }  // namespace navtest
 
-// The Muse connection test. Runs in the background; the screen follows snapshot().
-namespace musetest {
+// Muse: pairing, and the chat. Runs in the background; the screen follows snapshot().
+namespace musechat {
 void refresh();  // looks again at what is set up
 MuseState snapshot();
+void screenOpen(bool open);  // often, from the main task: connects while the Muse screen is showing
+void ask();                  // sends what voicebox::startTalking() recorded
+void retry();                // connects again, and sends the last one again if there was no answer
 void pair();
 void confirm();
-void test();
 void cancel();
-void stop(bool forSleep);  // main task only. Before sleep it only waits for what must not be cut off.
-}  // namespace musetest
+bool active();               // it has the network or Bluetooth
+void stop(bool forSleep);    // main task only. Before sleep it only waits for what must not be cut off.
+// These wait for the card.
+void load();
+void clear();
+void setTextSize(int size);
+}  // namespace musechat
 
 namespace soak {
 void init(BootKind kind);   // carries on if a test was running

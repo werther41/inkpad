@@ -4,22 +4,22 @@
 #include "notes/library.h"
 
 namespace {
-constexpr int M = 24, kBottom = kHeight - 62, kNoteTop = 64, kBookTop = 52, kMaxPages = 6000;
+constexpr int M = 24, kBottom = kHeight - 62, kNoteTop = 64, kBookTop = 52, kTalkTop = 118, kTalkBottom = kHeight - 132, kMaxPages = 6000;
 int stepOf(const Font& f) { return (f.ascent + f.descent) * 21 / 20; }
 const Font* const kHeadFonts[kTextSizes] = {&fonts::b26, &fonts::b30, &fonts::b34, &fonts::b42};
 
 class Layout {
 public:
-    Layout(Document& d, int size, int top) : d_(d), size_(size), top_(top), y_(top) { d_.pages.push_back(0); }
+    Layout(Document& d, int size, int top, int bottom = kBottom) : d_(d), size_(size), top_(top), y_(top), bottom_(bottom) { d_.pages.push_back(0); }
     void gap(int px) {
         if (!empty()) y_ += px;
     }
     // Keeps `together` pixels on one page, so a heading isn't left alone at the bottom.
     void add(const std::string& text, const Font& f, int indent = 0, DocLine::Mark mark = DocLine::None, bool quote = false, int together = 0) {
         const int step = stepOf(f), x = M + indent;
-        if (y_ + step + together > kBottom) page();
+        if (y_ + step + together > bottom_) page();
         for (const auto& l : wrapText(text, f, kWidth - M - x)) {
-            if (y_ + step > kBottom) page();
+            if (y_ + step > bottom_) page();
             if (full_) return;
             push(x, y_ + step / 2, f, l, step, mark, quote);
             mark = DocLine::None;
@@ -27,7 +27,7 @@ public:
         }
     }
     void rule() {
-        if (y_ + 24 > kBottom) page();
+        if (y_ + 24 > bottom_) page();
         if (full_) return;
         push(M, y_ + 12, fonts::r26, "", 24, DocLine::Rule, false);
         y_ += 24;
@@ -80,7 +80,7 @@ private:
         y_ = top_;
     }
     Document& d_;
-    int size_, top_, y_;
+    int size_, top_, y_, bottom_;
     bool full_ = false;
 };
 }  // namespace
@@ -146,6 +146,29 @@ std::shared_ptr<const BookPart> layoutBook(int64_t id, int section, const Blocks
         d->chapters.push_back({chapter, place});
     }
     std::stable_sort(d->chapters.begin(), d->chapters.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    return d;
+}
+
+std::shared_ptr<const Document> layoutTalk(int64_t id, const std::string& you, const std::string& muse, const std::string& error, int size) {
+    auto d = std::make_shared<Document>();
+    size = std::clamp(size, 0, kTextSizes - 1);
+    d->id = id;
+    d->size = size;
+    Layout out(*d, size, kTalkTop, kTalkBottom);
+    if (!you.empty()) {
+        out.add("You", fonts::b24);
+        out.add(you, *kBodyFonts[size]);
+    }
+    if (!muse.empty() || !error.empty()) {
+        if (!you.empty()) out.rule();
+        out.add("Muse", fonts::b24, 0, DocLine::None, false, stepOf(*kBodyFonts[size]));
+        for (const auto& b : markdownBlocks(muse).list) {
+            if (out.full()) break;
+            out.block(b);
+        }
+        if (!error.empty()) out.add(error, fonts::b26);
+    }
+    out.finish("This answer is too long to show the rest.");
     return d;
 }
 

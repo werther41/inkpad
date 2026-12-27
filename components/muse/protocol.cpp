@@ -156,6 +156,23 @@ std::string chatBody(const std::string& node, const std::string& text) {
     return print(j);
 }
 
+void voiceBody(const std::string& node, std::string& before, std::string& after) {
+    const Json j(cJSON_CreateObject());
+    cJSON_AddStringToObject(j.get(), "node_id", node.c_str());
+    cJSON_AddStringToObject(j.get(), "message", "");
+    cJSON_AddStringToObject(j.get(), "output_modality", "text");
+    cJSON* item = cJSON_CreateObject();
+    cJSON_AddItemToArray(cJSON_AddArrayToObject(j.get(), "items"), item);
+    cJSON_AddStringToObject(item, "type", "file");
+    cJSON_AddStringToObject(item, "mime_type", "audio/wav");
+    cJSON_AddStringToObject(item, "filename", "voice_note.wav");
+    cJSON_AddStringToObject(item, "data_base64", "@");  // last, so that the audio can go in between
+    const std::string s = print(j);
+    const size_t at = s.rfind("\"@\"");
+    before = at == std::string::npos ? "" : s.substr(0, at + 1);
+    after = at == std::string::npos ? "" : s.substr(at + 2);
+}
+
 std::string withLength(const std::string& json) {
     std::string s;
     for (int i = 0; i < 4; i++) s += static_cast<char>(json.size() >> (8 * i));
@@ -192,12 +209,29 @@ Turn::Reply* Turn::find(const std::string& id) {
     return nullptr;
 }
 
+void Turn::begin() {
+    std::string rest = std::move(buf_);  // half a line may already be here
+    const bool skipping = skipping_;
+    *this = Turn();
+    buf_ = std::move(rest);
+    skipping_ = skipping;
+    asking_ = true;
+}
+
 bool Turn::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
+    if (skipping_) {
+        const void* stop = memchr(data, '\n', len);
+        if (!stop) return true;
+        const size_t n = static_cast<const uint8_t*>(stop) - data + 1;
+        data += n, len -= n;
+        skipping_ = false;
+    }
     buf_.append(reinterpret_cast<const char*>(data), len);
     size_t from = 0;
     for (size_t end; (end = buf_.find('\n', from)) != std::string::npos; from = end + 1) line(buf_.substr(from, end - from), nowMs);
     buf_.erase(0, from);
-    return buf_.size() <= kMaxLine && !overflow_;
+    if (buf_.size() > kMaxLine) buf_.clear(), skipping_ = true;  // far too long to be an answer
+    return !overflow_;
 }
 
 bool Turn::acknowledge(const std::string& json, uint32_t nowMs) {
@@ -217,15 +251,16 @@ bool Turn::acknowledge(const std::string& json, uint32_t nowMs) {
 }
 
 void Turn::line(const std::string& json, uint32_t nowMs) {
+    if (!asking_) return;
     const Json root = parse(json);
     const cJSON* p = get(root.get(), "payload");
     if (str(root.get(), "type") != "event" || !cJSON_IsObject(p)) return;
     const std::string name = str(root.get(), "event");
     const bool status = name == "agent.status" || name == "task.status";
-    const bool done = name == "delta.message_done", whole = name == "message.assistant", append = name == "delta.text_append";
-    if (!status && !done && !whole && !append && name != "delta.message_start") return;
+    const bool done = name == "delta.message_done", whole = name == "message.assistant", append = name == "delta.text_append", user = name == "message.user";
+    if (!status && !user && !done && !whole && !append && name != "delta.message_start") return;
     if (!acked_) {
-        if (heldLines_ >= 64 || held_.size() + json.size() > kMaxHeldBytes) overflow_ = true;
+        if (heldLines_ >= 1000 || held_.size() + json.size() > kMaxHeldBytes) overflow_ = true;
         else {
             held_ += json + '\n';
             heldLines_++;
@@ -248,6 +283,17 @@ void Turn::line(const std::string& json, uint32_t nowMs) {
         return;
     }
     const std::string id = either(either(str(p, "message_id"), str(root.get(), "message_id")), str(p, "id"));
+    if (user) {
+        if (!mine_.count(id)) return;
+        // "<what was said>\n[file:audio/wav ...]", or "[Voice note]" while Muse is still listening.
+        std::string said = either(str(p, "display_text"), str(p, "content"));
+        if (said.empty()) said = str(p, "text");
+        said.resize(std::min(said.size(), said.find("[file:")));
+        while (!said.empty() && static_cast<uint8_t>(said.back()) <= ' ') said.pop_back();
+        if (!said.empty() && said != "[Voice note]" && said.size() <= kMaxText) heard_ = clean(said);
+        last_ = nowMs;
+        return;
+    }
     if (id.empty() || str(p, "role") == "user") return;
     Reply* r = find(id);
     if (foreign || (!r && ignored_.count(id))) {
@@ -291,6 +337,51 @@ std::string Turn::text() const {
         if (a != std::string::npos) s += (s.empty() ? "" : "\n\n") + r.text.substr(a, b - a + 1);
     }
     return s;
+}
+
+Exchange& Chat::add() {
+    const int64_t id = list.empty() ? 1 : list.back().id + 1;
+    if (list.size() >= kMax) list.erase(list.begin());
+    list.emplace_back();
+    list.back().id = id;
+    return list.back();
+}
+
+Exchange* Chat::find(int64_t id) {
+    for (auto& e : list)
+        if (e.id == id) return &e;
+    return nullptr;
+}
+
+std::string Chat::pack() const {
+    const Json j(cJSON_CreateObject());
+    cJSON* a = cJSON_AddArrayToObject(j.get(), "chat");
+    for (const auto& e : list) {
+        cJSON* o = cJSON_CreateObject();
+        cJSON_AddItemToArray(a, o);
+        cJSON_AddNumberToObject(o, "id", static_cast<double>(e.id));
+        cJSON_AddBoolToObject(o, "spoken", e.spoken);
+        cJSON_AddStringToObject(o, "you", e.you.c_str());
+        cJSON_AddStringToObject(o, "muse", e.muse.c_str());
+        cJSON_AddStringToObject(o, "error", e.error.c_str());
+    }
+    return print(j);
+}
+
+bool Chat::unpack(const std::string& s, Chat& out) {
+    const Json j = parse(s);
+    const cJSON* a = get(j.get(), "chat");
+    if (!cJSON_IsArray(a)) return false;
+    out.list.clear();
+    const cJSON* o;
+    cJSON_ArrayForEach(o, a) {
+        const cJSON* id = get(o, "id");
+        const int64_t n = cJSON_IsNumber(id) && id->valuedouble > 0 && id->valuedouble < 1e15 ? static_cast<int64_t>(id->valuedouble) : 0;
+        if (n <= (out.list.empty() ? 0 : out.list.back().id)) continue;
+        out.list.push_back({n, !cJSON_IsFalse(get(o, "spoken")), str(o, "you"), str(o, "muse"), str(o, "error")});
+        if (out.list.size() > kMax) out.list.erase(out.list.begin());
+    }
+    return true;
 }
 
 std::string wsHeader(uint8_t opcode, size_t len, const uint8_t mask[4]) {

@@ -127,7 +127,7 @@ int main() {
     static std::atomic<bool> cancel{false};
     std::thread([] {
         for (std::string l; std::getline(std::cin, l);) {
-            if (l == "press") musetest::pressConfirm();
+            if (l == "press") musechat::pressConfirm();
             else if (l == "cancel") cancel = true;
             else if (l.starts_with("busy ")) s_busy = atoi(l.c_str() + 5);
             else put(l);
@@ -136,7 +136,7 @@ int main() {
     const int rounds = getenv("ROUNDS") ? atoi(getenv("ROUNDS")) : 1;  // Bluetooth must also start a second time
     for (int i = 0; i < rounds; i++) {
         { std::lock_guard l(s_m); s_stop = false; s_in.clear(); }
-        const std::string error = musetest::runPairing("mgst_test", cancel, [](MusePhase p, const std::string& s) { say("E " + std::to_string(static_cast<int>(p)) + " " + s); });
+        const std::string error = musechat::runPairing("mgst_test", cancel, [](MusePhase p, const std::string& s) { say("E " + std::to_string(static_cast<int>(p)) + " " + s); });
         s_running = false;
         s_connected = false;
         muse::Tokens t;

@@ -16,15 +16,17 @@
 enum class Wifi { NotSetUp, Off, Connecting, Connected, Failed };
 enum class Portal { Off, Opening, Open, Failed };
 enum class Sync { NotSetUp, Idle, Running, Done, Failed };
-enum class MusePhase { NoToken, NotPaired, Ready, Pairing, Confirm, Saving, Testing, Stopping, Answered };
+enum class MusePhase { NoToken, NotPaired, Off, Connecting, Waking, Online, Sending, Thinking, Pairing, Confirm, Saving, Stopping };  // Off: paired, but not connected
 
 struct MuseState {
     MusePhase phase = MusePhase::NoToken;
     std::string note;   // what it is doing, or what went wrong
-    std::string reply;
-    int seconds = 0;                       // how long the answer took
-    int freeBeforeKb = 0, freeLowKb = 0;   // internal memory
-    bool busy() const { return phase >= MusePhase::Pairing && phase <= MusePhase::Stopping; }
+    bool waiting = false;  // a question is on its way, or being answered
+    bool failed = false;   // trying again may help
+    bool unseen = false;   // an answer came while another screen was showing
+    std::vector<std::shared_ptr<const Document>> talk;  // questions and answers, oldest first
+    bool pairing() const { return phase >= MusePhase::Pairing; }
+    bool paired() const { return phase >= MusePhase::Off; }
 };
 
 struct SyncInfo {
@@ -97,7 +99,7 @@ struct Model {
 };
 
 enum class Screen : uint8_t {
-    Home, Todos, Notes, Folder, Note, Recordings, OneRecording, Books, Reading, BookMenu, Contents, Muse, Setup, Tools, Soak, NavTest, Check, TextSizes,  // those up to here can be returned to
+    Home, Todos, Notes, Folder, Note, Recordings, OneRecording, Books, Reading, BookMenu, Contents, Muse, MuseMenu, Setup, Tools, Soak, NavTest, Check, TextSizes,  // those up to here can be returned to
     Recording, Recorded, PowerMenu, Standby, PoweredOff, BatteryEmpty
 };
 const char* screenName(Screen s);
@@ -105,7 +107,7 @@ int shownSeconds(int recorded);  // what the recording screen counts: every seco
 std::string changedText(int64_t ms, time_t now);  // "Changed today, 2:05 PM"
 enum class Action {
     None, Sleep, PowerOff, StartPortal, StopPortal, StartSoak, StopSoak, StartNavTest, StopNavTest, RefreshCheck,
-    MusePair, MuseConfirm, MuseTest, MuseCancel, OpenNote, TickTodo, SyncNow, SaveTextSize, SwitchBeeps, SwitchWifi,
+    MusePair, MuseConfirm, MuseCancel, MuseRetry, MuseClear, StartTalking, AskMuse, OpenNote, TickTodo, SyncNow, SaveTextSize, SwitchBeeps, SwitchWifi,
     StartRecording, KeepRecording, DeleteRecording, SetKind, RetryRecording, Play, StopPlaying,
     ListBooks, OpenBook, BookMoved
 };
@@ -145,6 +147,7 @@ public:
         int percent;
     };
     BookPlace bookPlace() const { return {book_, section_, offset_, percent_}; }  // for BookMoved
+    bool withMuse() const;                                 // the Muse screen, or on the way back to it
     int textSize() const { return size_; }                 // for SaveTextSize
     void say(const std::string& s) { message_ = s; }       // shown until the next press
     void show(Screen s);
@@ -199,6 +202,10 @@ private:
     int todoIndex(const Model& m, const std::vector<int>& visible) const;
     void drawTodos(Canvas& c, const Model& m) const;
     void drawNote(Canvas& c, const Model& m) const;
+    int64_t talk_ = 0;  // the question shown; 0 = the newest
+    int talkPage_ = 0;
+    int talkIndex(const Model& m) const;
+    void drawMuse(Canvas& c, const Model& m) const;
 };
 
 // Decides between a quick update and a full, flashing one that clears ghosting.

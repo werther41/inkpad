@@ -40,7 +40,7 @@ std::string s_status;  // what a read of the TX characteristic returns
 char s_name[24];
 uint8_t s_mac[6];
 std::string s_gadgetToken;
-musetest::Note s_note;
+musechat::Note s_note;
 bool s_provisioned, s_storageFailed;
 
 int64_t nowMs() { return esp_timer_get_time() / 1000; }
@@ -235,12 +235,12 @@ void handle(mgls_t& s, const Event& e) {
 }
 }  // namespace
 
-void musetest::pressConfirm() {
+void musechat::pressConfirm() {
     std::lock_guard lock(s_queueMutex);
     push(Event::Press);
 }
 
-std::string musetest::runPairing(const std::string& gadgetToken, const std::atomic<bool>& cancel, Note note) {
+std::string musechat::runPairing(const std::string& gadgetToken, const std::atomic<bool>& cancel, Note note) {
     s_gadgetToken = gadgetToken;
     s_note = note;
     s_provisioned = s_storageFailed = false;

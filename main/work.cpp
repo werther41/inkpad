@@ -25,7 +25,7 @@ constexpr const char *kTodoFile = "todo.txt", *kEditsFile = "edits.txt";
 constexpr int64_t kAfterChangeMs = 3000, kRegularMs = 15 * 60 * 1000, kRetryMs = 5 * 60 * 1000;
 constexpr size_t kMaxReply = 4 * 1024 * 1024;
 
-enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize, Beeps, Wifi, Recordings, Removed, ListBooks, OpenBook };
+enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize, Beeps, Wifi, Recordings, Removed, ClearMuse, ListBooks, OpenBook };
 struct Item {
     Job job;
     int size;
@@ -107,7 +107,7 @@ public:
         if (!status && body.empty() && !interrupted()) status = once(path, body, reply);
         return status;
     }
-    static bool interrupted() { return s_busyPortal || soak::snapshot().running || musetest::snapshot().busy() || net::state() != Wifi::Connected; }
+    static bool interrupted() { return s_busyPortal || soak::snapshot().running || musechat::snapshot().pairing() || net::state() != Wifi::Connected; }
 
 private:
     static esp_err_t onEvent(esp_http_client_event_t* e) {
@@ -531,6 +531,7 @@ void load() {
         showTodos();
     });
     voicebox::load();
+    musechat::load();
     ESP_LOGI(TAG, "%u notes on the card", static_cast<unsigned>(library->notes.size()));
     if (settings.complete() || !key.empty()) plan(0);
 }
@@ -586,8 +587,8 @@ void newSettings() {
 
 void openPortal() {
     s_busyPortal = true;  // also stops a sync
-    musetest::cancel();
-    for (int i = 0; i < 500 && musetest::snapshot().busy(); i++) vTaskDelay(pdMS_TO_TICKS(50));
+    musechat::cancel();
+    for (int i = 0; i < 500 && musechat::active(); i++) vTaskDelay(pdMS_TO_TICKS(50));
     const bool ok = portal::open();
     if (!ok) s_busyPortal = false;
     change([&](work::View& v) { v.portal = ok ? Portal::Open : Portal::Failed; });
@@ -624,7 +625,11 @@ void workTask(void*) {
                 if (sd::mount() && sd::space(&total, &free)) change([&](work::View& v) { v.sdTotalMb = total, v.sdFreeMb = free; });
                 break;
             }
-            case Job::TextSize: settings::saveTextSize(i.size); break;
+            case Job::TextSize:
+                settings::saveTextSize(i.size);
+                musechat::setTextSize(i.size);
+                break;
+            case Job::ClearMuse: musechat::clear(); break;
             case Job::Beeps: settings::saveBeeps(i.size); break;
             case Job::Wifi:
                 settings::saveWifiOn(net::allowed());  // the last press counts
@@ -691,6 +696,7 @@ void work::switchWifi(bool on) {
     add(Job::Wifi);
 }
 void work::recordingsChanged(bool send) { add(Job::Recordings, send); }
+void work::clearMuse() { add(Job::ClearMuse); }
 void work::recordingRemoved(int64_t id) { add(Job::Removed, 0, id); }
 
 void work::listBooks() { add(Job::ListBooks); }
