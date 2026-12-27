@@ -46,8 +46,9 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
 3. Notes and todos (works on the device with the user's server, 2026-12-26. The hour-long screen test passed on 0.4.0: 5,000 presses, stuck 0, 69 syncs. See notes.md.)
 4. Voice notes (0.4.0, works on the device: recording, playback, Gemini, saving to Inbox, 2026-12-26. See voice.md.)
 5. Books (0.5.0, works on the device, 2026-12-26. 0.5.1 passed the hour-long screen test: 5,000 presses, stuck 0, 78 syncs, 144 book openings. See books.md.)
-6. Full Muse chat (0.6.1 installed 2026-12-26; talking, the device list and the battery question work with the real service.
-   After a pause the Muse app has to be opened to wake Muse. Open: screen test)
+6. Full Muse chat (0.6.2 installed 2026-12-26; talking, the device list and the battery question work with the real service (seen on 0.6.0 and 0.6.1).
+   0.6.2 passed the hour-long screen test: 5,000 presses, slowest 2.9 s, stuck 0, 71 syncs, no errors.
+   After a pause the Muse app has to be opened to wake Muse. Open: does 0.6.2 then connect by itself?)
 
 Step 1 passes after 3 hours of repeated screen, SD card, Wi-Fi and sleep tests with no crashes
 and no steady memory loss (shortened from 24 hours on 2026-12-26: ChronInkle's trouble was screens
