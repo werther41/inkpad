@@ -115,6 +115,12 @@ std::string refreshBody(const std::string& node, const std::string& gadgetToken)
     return print(j);
 }
 
+std::string wakeBody(const std::string& vmId) {
+    const Json j(cJSON_CreateObject());
+    cJSON_AddStringToObject(j.get(), "vm_id", vmId.c_str());
+    return print(j);
+}
+
 std::string packTokens(const Tokens& t) { return t.node + '\n' + t.access + '\n' + t.refresh; }
 
 bool unpackTokens(const std::string& s, Tokens& out) {

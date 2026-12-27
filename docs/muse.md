@@ -52,7 +52,11 @@ SDK's own Python code. Small imitations of ESP-IDF are in `test/link/shims`.
 ## Code 502: Muse is asleep
 
 After a pause the account lookup says `vm_state=SUSPENDED` instead of `RUNNING`, and the connection is refused with 502. Opening the Muse app on
-the phone wakes it. inkpad's own tries did not in a full 4 minutes (18:14 to 18:18 on 2026-12-26). The SDK has no documented way to wake Muse.
+the phone wakes it. inkpad's own tries did not in a full 4 minutes (18:14 to 18:18 on 2026-12-26). 
+
+Others see the same: https://github.com/meta/muse-gadget-sdk/issues/701 (open on 2026-12-26). The SDK has asked Muse's service to wake it since
+2026-12-16 (`POST /vm/wake`), but the service refuses gadgets (401 or 403). inkpad asks in the same way since 0.6.3, at most every 30 s and every
+10 minutes after a refusal, so it will wake Muse by itself once Meta allows it. `muse_link: /vm/wake: HTTP ...` in the log shows the answer.
 
 ## Only the device can show
 

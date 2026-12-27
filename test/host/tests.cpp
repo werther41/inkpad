@@ -183,6 +183,7 @@ static void testMuse() {
     CHECK(!unpackTokens("", u) && !unpackTokens("a\nb", u) && !unpackTokens("a\n\nc", u));
     CHECK(validGadgetToken("mgst_abcDEF123") && !validGadgetToken("mgst_") && !validGadgetToken("mgst_a b") && !validGadgetToken("abc"));
     CHECK(refreshBody("n", "") == R"({"device_id":"n"})");
+    CHECK(wakeBody("vm\"1") == R"({"vm_id":"vm\"1"})");
     CHECK(chatBody("n", "say \"hi\"") == R"({"node_id":"n","message":"say \"hi\"","output_modality":"text"})");
 
     Vm said;

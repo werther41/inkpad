@@ -22,6 +22,7 @@ struct Tokens {
 bool parseTokens(const std::string& json, Tokens& io);  // replaces access and refresh, only if both are there
 std::string refreshHeader(const std::string& refreshToken);
 std::string refreshBody(const std::string& node, const std::string& gadgetToken);
+std::string wakeBody(const std::string& vmId);
 std::string packTokens(const Tokens& t);  // one block, so that saving it is all or nothing
 bool unpackTokens(const std::string& s, Tokens& out);
 bool validGadgetToken(const std::string& s);

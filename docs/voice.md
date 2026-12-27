@@ -24,4 +24,6 @@ A wrong key arrives as HTTP 400 in a list, unlike in Google's documentation; bot
 
 ## Proved on the device (2026-12-26)
 A 10 second note: no samples lost, loudest 49%, clear playback, transcribed by Gemini and saved to Inbox.
-Not yet: spoken todos, a 5 minute recording, and going without Wi-Fi.
+Spoken todos and a note recorded without Wi-Fi and sent later work too. Not yet: a 5 minute recording.
+
+Speech at a normal distance reached 63 to 100% of full scale, so 0.6.3 records 20% lower (`components/board/audio.cpp`).

@@ -363,6 +363,18 @@ std::string findVm(muse::Tokens& tokens, muse::Vm& vm, bool& pairAgain, const st
     return "Muse sent an answer inkpad doesn't understand.";
 }
 
+// Asks for a sleeping Muse to be woken, as the SDK's gadgets do. Until Meta allows it for gadgets the answer is 401 or 403, which says
+// nothing about the sign-in. At most every 30 s, and every 10 minutes after a refusal or a limit. Returns whether it was accepted.
+bool wake(const muse::Tokens& tokens, const muse::Vm& vm) {
+    static int64_t next = 0;
+    if (nowMs() < next) return false;
+    const std::string body = muse::wakeBody(vm.id);
+    std::string reply;
+    const int status = http("/vm/wake", "Bearer " + tokens.access, &body, reply);
+    next = nowMs() + (status >= 400 && status < 500 ? 10 * 60 : 30) * 1000;
+    return status >= 200 && status < 300;
+}
+
 // One connection, from looking up the account to hanging up.
 class Talk {
 public:
@@ -395,6 +407,7 @@ private:
     std::string open(bool& pairAgain) {
         const int64_t start = nowMs();
         int64_t awakeAt = start;  // since when it should have answered
+        int64_t wokenAt = 0;      // when a request to wake it was accepted
         while (true) {
             muse::Vm vm;
             memory_.stage("account");
@@ -408,10 +421,13 @@ private:
             link_.reset();
             if (status < 502 || status > 504) return error;
             ESP_LOGI(TAG, "not awake yet: HTTP %d after %d s", status, static_cast<int>((nowMs() - start) / 1000));
-            // Asleep: only the Muse app wakes it, whenever that is. Keep looking as long as someone waits for it here.
+            if (wake(tokens_, vm)) wokenAt = nowMs();
+            if (cancel_) return "";
+            // Asleep, and gadgets may not be allowed to wake it: then only the Muse app does. Keep looking as long as someone waits here.
             if (vm.asleep) awakeAt = nowMs();
             if (nowMs() - awakeAt > kWakeMs) return "Muse isn't answering. Try again later.";
-            host_.phase(MusePhase::Waking, vm.asleep ? "Muse is asleep. Open the Muse app on your phone to wake it." : "");
+            const bool waking = wokenAt && nowMs() - wokenAt < 60 * 1000;
+            host_.phase(MusePhase::Waking, vm.asleep && !waking ? "Muse is asleep. Open the Muse app on your phone to wake it." : "");
             for (const int64_t until = nowMs() + (nowMs() - start < 60 * 1000 ? 5000 : 10000); nowMs() < until; vTaskDelay(pdMS_TO_TICKS(100)))
                 if (cancel_ || !host_.stay()) return "";
         }

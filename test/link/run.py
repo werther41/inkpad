@@ -22,7 +22,8 @@ from musegadget.noise.transport import encode_response_envelope  # noqa: E402
 class Muse:
     def __init__(self, opt):
         self.opt, self.problems, self.refreshes, self.pongs, self.refused = opt, [], 0, 0, 0
-        self.tries = self.pings = self.resets = self.beats = 0
+        self.tries = self.pings = self.resets = self.beats = self.wakes = 0
+        self.up = False
         self.valid = "access-2" if opt.get("expired") else "access-1"
 
     def check(self, ok, what):
@@ -48,6 +49,10 @@ class Muse:
             self.check(json.loads(body) == {"device_id": "gadget-f70518", "sdk_token": "mgst_test"}, "refresh body")
             status = self.opt.get("refresh_status", 200)
             out = {"access_token": "access-2", "refresh_token": "refresh-2"}
+        elif head.startswith("POST /vm/wake "):
+            self.wakes += 1
+            self.check(f"Bearer {self.valid}\r\n" in head and json.loads(body) == {"vm_id": "vm1&x"}, "wake request")
+            status = self.opt.get("wake_status", 403)
         data = json.dumps(out).encode()
         if self.opt.get("cut"):
             w.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(data) + data[:-5])
@@ -116,7 +121,7 @@ class Muse:
         try:
             await self.talk()
             await w.drain()
-            if self.opt.get("drop") != "end" and not self.opt.get("ws_status") and self.tries > self.opt.get("asleep", 0):
+            if self.opt.get("drop") != "end" and self.up:
                 while True:
                     await self.frame()  # refused commands and pongs
                     self.refused += 1
@@ -131,9 +136,10 @@ class Muse:
         self.check(head.startswith("GET /v1/noise?vm_id=vm1%26x HTTP/1.1\r\n"), "address")
         self.check("Authorization: Bearer vmtok\r\n" in head, "vm token")
         self.tries += 1
-        if status := opt.get("ws_status") or (self.tries <= opt.get("asleep", 0) and 502):
+        if status := opt.get("ws_status") or ((self.tries <= opt.get("asleep", 0) or opt.get("needs_wake") and not self.wakes) and 502):
             self.w.write(b"HTTP/1.1 %d No\r\nContent-Length: 0\r\n\r\n" % status)
             return
+        self.up = True
         self.w.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n")
         noise = NoiseXXResponder()
         noise.initialize()
@@ -259,9 +265,12 @@ CASES = {
     "too long": ({"too_long": 1, "env": {"AUDIO": "2000044"}}, {"text": "", "error": "too long"}),
     "two questions": ({"answers": 2, "env": {"QUESTIONS": "2"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 1, "sent": 2}),
     "notice in between": ({"notice": 1, "answers": 2, "env": {"QUESTIONS": "2", "PAUSE": "8", "SPEED": "4"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 1}),
-    "asleep at first": ({"asleep": 3, "env": {"SPEED": "10"}}, {"text": HELLO, "error": "", "phases": "34445675"}),
+    "asleep at first": ({"asleep": 3, "env": {"SPEED": "10"}}, {"text": HELLO, "error": "", "phases": "34445675", "wakes": 1}),
     "asleep for long": ({"asleep": 33, "vms": {"vm_list": [{"vm_id": "vm1&x", "vm_auth_token": "vmtok", "vm_state": "SUSPENDED"}]}, "env": {"SPEED": "20"}},
-                        {"text": HELLO, "error": "", "sent": 1}),
+                        {"text": HELLO, "error": "", "sent": 1, "wakes": 1}),
+    "woken by inkpad": ({"needs_wake": 1, "wake_status": 200, "env": {"SPEED": "10"}}, {"text": HELLO, "error": "", "phases": "345675", "wakes": 1}),
+    "waking fails": ({"asleep": 9, "wake_status": 500, "env": {"SPEED": "10"}}, {"text": HELLO, "error": "", "wakes": 2}),
+    "awake": ({}, {"text": HELLO, "error": "", "wakes": 0}),
     "never wakes": ({"ws_status": 502, "env": {"SPEED": "20"}}, {"text": "", "error": "isn't answering", "pairAgain": False}),
     "stays connected": ({"env": {"QUESTIONS": "0", "STAY": "200", "SPEED": "20"}}, {"error": "", "connections": 1, "pings": 3}),
     "dead after a pause": ({"deaf": 1, "answers": 2, "env": {"QUESTIONS": "2", "PAUSE": "8", "SPEED": "4"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 2, "sent": 2}),
@@ -308,6 +317,7 @@ async def run(name, opt, want):
         got = {}
         bad.append("no result")
     got["pings"] = min(m.pings, 3)
+    got["wakes"] = m.wakes
     for k, v in want.items():
         if (v not in got.get(k, "") or not v and got.get(k)) if k == "error" else got.get(k) != v:
             bad.append(f"{k}: {str(got.get(k))[:90]!r}")
