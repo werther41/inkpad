@@ -17,7 +17,8 @@ clear this chat, pair again.
   once an answer is there, and kept after a failure so that "Try again" can send it.
 - inkpad connects when the Muse screen opens, and stays connected until 2 minutes after it is left. Standby and Wi-Fi off end it.
 - 0.6.0 stayed connected but never appeared under Settings, Devices in the Muse app. Since 0.6.1 inkpad registers like the SDK's gadgets: the name
-  `MuseGadget-XXXXXX`, one heartbeat, and the commands `device.health` (battery) and `device.guide` (a short description). Whether that is enough is not known yet.
+  `MuseGadget-XXXXXX`, one heartbeat, and the commands `device.health` (battery) and `device.guide` (a short description). Proven on 2026-12-26: it is listed while
+  connected, and Muse read the battery.
 - Every 30 s without traffic it checks the connection. Before sending after a pause it checks first, and connects again if needed.
 - A question is never sent twice by itself. If the connection drops after sending, inkpad says so and points to the Muse app.
 - Muse may answer 502, 503 or 504 at first. inkpad says that Muse is asleep and tries for 4 minutes. Nothing has been sent by then.
@@ -47,16 +48,15 @@ SDK's own Python code. Small imitations of ESP-IDF are in `test/link/shims`.
     $PY test/link/run.py build-host/link/link <muse-gadget-sdk>
     $PY test/link/pair.py <muse-gadget-sdk> build-host/link/pair_address build-host/link/pair_thread
 
-## Open: code 502 after a pause
+## Code 502: Muse is asleep
 
-Seen several times on 2026-12-26, once after only 5 minutes. The account lookup works, but the connection is refused with 502 until the Muse app is
-opened on the phone: 6 tries in 36 s did not wake it. The lookup's answer is 2 bytes longer while this lasts, so it probably says that Muse sleeps.
-0.6.1 logs that answer's field names, and the values of its status words only. The SDK has no documented way to wake Muse.
+After a pause the account lookup says `vm_state=SUSPENDED` instead of `RUNNING`, and the connection is refused with 502. Opening the Muse app on
+the phone wakes it. inkpad's own tries did not in the 30 s or so that the log covers (three times on 2026-12-26); a full 4 minutes without the phone has
+not been logged. The SDK has no documented way to wake Muse.
 
 ## Only the device can show
 
 - Whether the phone app accepts a gadget that offers neither Wi-Fi setup nor Bluetooth commands.
 - Whether the real service behaves like the stand-in.
 - Memory use and stack left, with real Bluetooth and TLS. Both are written to `events.log` after each try.
-- Whether the app keeps inkpad under Settings, Devices while it is connected.
 - Whether a sync and an open Muse connection fit in memory at the same time.
