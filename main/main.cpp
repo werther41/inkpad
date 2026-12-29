@@ -41,12 +41,14 @@ constexpr uint32_t kResumeMagic = 0x52534D34;
 // Readings of the temperature sensor, to find out how much inkpad warms itself. Kept through standby and
 // written to the USB log once it is plugged in; the oldest make room.
 struct AirReading {
-    uint32_t when, awake;          // seconds
-    int16_t celsius100, humidity10;  // as shown, with the fixed correction
+    uint32_t when, awake;                         // seconds
+    int16_t celsius100, humidity10, warmth100;  // what the sensor feels, and how much of it is taken off
     uint8_t usb, charging;
 };
 constexpr int kAirReadings = 300;
 RTC_DATA_ATTR AirReading s_air[kAirReadings];
+RTC_DATA_ATTR float s_warmth;  // when standby began
+RTC_DATA_ATTR int64_t s_sleptAt;
 RTC_DATA_ATTR uint32_t s_airCount;  // ever added since they were last written out
 
 App s_app;
@@ -124,19 +126,36 @@ void readPower() {
     musechat::setPower(s_model.battery, p.millivolts, p.charging, p.usb);
 }
 
-void keepAirReading() {
-    const Climate& c = s_model.climate;
+// Brought up to now. Awake it goes by the time since the start, because the clock can be set meanwhile.
+float warmth() {
+    static Warmth w;
+    static int64_t until = -1;
+    if (until < 0) {
+        w.degrees = s_warmth, until = 0;
+        if (s_sleptAt) w.pass(static_cast<float>(time(nullptr) - s_sleptAt), false);
+    }
+    const int64_t now = nowMs();
+    w.pass((now - until) / 1000.0f, true);
+    until = now;
+    return w.degrees;
+}
+
+void readAir() {
+    const Climate c = climate::read();
+    const float own = warmth();
+    s_model.climate = c;
+    s_model.climate.celsius -= own;
     if (!c.ok) return;
     s_air[s_airCount++ % kAirReadings] = {static_cast<uint32_t>(s_model.now), static_cast<uint32_t>(nowMs() / 1000), static_cast<int16_t>(std::lround(c.celsius * 100)),
-                                          static_cast<int16_t>(std::lround(c.humidity * 10)), s_model.usb, s_model.charging};
+                                          static_cast<int16_t>(std::lround(c.humidity * 10)), static_cast<int16_t>(std::lround(own * 100)), s_model.usb, s_model.charging};
     // Only at the second reading on USB in a row: right after plugging in, the computer isn't listening yet.
     static int onUsb = 0;
     onUsb = s_model.usb ? onUsb + 1 : 0;
     if (onUsb < 2) return;
     for (uint32_t i = s_airCount > kAirReadings ? s_airCount - kAirReadings : 0; i < s_airCount; i++) {
         const AirReading& r = s_air[i % kAirReadings];
-        ESP_LOGI("air", "%lu awake %lu s, %.2f C, %.1f%%, usb %d, charging %d", static_cast<unsigned long>(r.when), static_cast<unsigned long>(r.awake), r.celsius100 / 100.0,
-                 r.humidity10 / 10.0, r.usb, r.charging);
+        ESP_LOGI("air", "%lu awake %lu s, feels %.2f C, own warmth %.2f, %.1f%%, usb %d, charging %d", static_cast<unsigned long>(r.when), static_cast<unsigned long>(r.awake), r.celsius100 / 100.0,
+                 r.warmth100 / 100.0, r.humidity10 / 10.0, r.usb, r.charging);
         if (i % 20 == 19) vTaskDelay(pdMS_TO_TICKS(20));
     }
     s_airCount = 0;
@@ -146,7 +165,7 @@ void readOthers() {
     readClock();
     // Together with the clock, so that the screen is redrawn no more often than before.
     static std::string at = "never";
-    if (s_model.time != at && !s_model.rec.busy()) at = s_model.time, s_model.climate = climate::read(), keepAirReading();
+    if (s_model.time != at && !s_model.rec.busy()) at = s_model.time, readAir();
     s_model.wifi = net::state();
     s_model.wifiOn = net::allowed();
     s_model.address = net::address();
@@ -205,6 +224,7 @@ bool draw(bool force, bool full = false) {
     vTaskDelay(pdMS_TO_TICKS(50));
     ESP_ERROR_CHECK(esp_sleep_enable_ext1_wakeup_io(1ULL << pins::kPower, ESP_EXT1_WAKEUP_ANY_HIGH));
     if (seconds) ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(seconds * 1000000ULL));
+    s_warmth = warmth(), s_sleptAt = time(nullptr);
     ESP_LOGI(TAG, "sleeping");
     esp_deep_sleep_start();
 }

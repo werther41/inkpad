@@ -1,5 +1,6 @@
 // Runs on the Mac:  cmake -S test/host -B build-host -G Ninja && ninja -C build-host && build-host/tests build-host
 // Also saves every screen as a .pgm picture in the folder given.
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -603,8 +604,26 @@ static void testClimate() {
     // The checksum example of the sensor's maker: BE EF gives 92.
     const uint8_t good[] = {0xBE, 0xEF, 0x92, 0xBE, 0xEF, 0x92}, bad[] = {0xBE, 0xEF, 0x92, 0xBE, 0xEE, 0x92};
     const Climate c = readShtc3(good);
-    CHECK(c.ok && c.celsius > 84.01f && c.celsius < 84.03f && c.humidity > 74.5f && c.humidity < 74.6f);
+    CHECK(c.ok && c.celsius > 85.51f && c.celsius < 85.53f && c.humidity > 74.5f && c.humidity < 74.6f);
     CHECK(!readShtc3(bad).ok);
+    // What the sensor felt after standby in a room of 23 degrees: seconds awake, degrees.
+    const float felt[][2] = {{0, 23.10f}, {27, 23.52f}, {88, 23.89f}, {147, 23.97f}, {207, 24.22f}, {267, 24.56f}, {328, 24.95f}, {387, 25.14f}, {447, 25.45f}, {508, 25.72f},
+                             {567, 25.94f}, {628, 26.16f}, {687, 26.30f}, {747, 26.48f}, {808, 26.38f}, {867, 26.17f}, {934, 26.49f}, {987, 26.88f}, {1048, 26.98f}};
+    Warmth w;
+    float before = 0;
+    for (const auto& f : felt) {
+        w.pass(f[0] - before, true), before = f[0];
+        CHECK(std::abs(f[1] - w.degrees - 23) < 0.6f);
+    }
+    w.pass(-5, false);
+    const float warm = w.degrees;
+    CHECK(warm > 3 && warm < 4);
+    w.pass(420, false);
+    CHECK(w.degrees < 0.7f && w.degrees > 0);
+    w.pass(1e9f, false);
+    CHECK(w.degrees < 0.01f);
+    w.pass(1e9f, true);
+    CHECK(w.degrees > 4.49f && w.degrees <= 4.5f);
 }
 
 static void testMuseScreen() {

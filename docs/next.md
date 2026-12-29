@@ -33,13 +33,8 @@ Quick actions A, full screen.
 | They sit on the date line, so the todos lose no space. | Proposed |
 
 - How Send to Muse works: [muse.md](muse.md). A recording that can't go now says why, and stays in Recordings.
-- The board has an SHTC3 at I2C address 0x70. Waveshare's demo (07_I2C_SHTC3) switches on no power for it and takes off 1.5 °C, since the sensor
-  runs warm; inkpad does the same (`components/core/climate.cpp`). It is read once a minute, together with the clock. Setup, Tests and checks,
-  Device check shows one decimal. It answers on the device (2026-12-29), but
-  shows too much: 27 °C and 49% where another device beside it says 21 °C. The fixed 1.5 °C is not enough, and a larger fixed one would be wrong
-  just after waking: the same afternoon it showed 23.2 °C after 35 s awake and 24.0 °C two minutes later. Too few readings to fit a warm-up
-  curve yet. 0.8.1 keeps up to 300 readings through standby and writes them to the USB log (tag `air`) about a minute after it is plugged in.
-  Power-off, a crash or an install loses them.
+- The board has an SHTC3 at I2C address 0x70. It is read once a minute, together with the clock. inkpad warms it while awake; how that is
+  taken off: [climate.md](climate.md). Setup, Tests and checks, Device check shows one decimal.
   Compare with a thermometer, just after waking and after 10 minutes awake, before trusting the number.
 
 ## 0.9.0: books over Wi-Fi
