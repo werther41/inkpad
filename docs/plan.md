@@ -52,7 +52,8 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
    After a pause the Muse app has to be opened to wake Muse; 0.6.2 then connects by itself (seen 2026-12-26 20:01:24).
    0.6.3 installed 2026-12-26 21:09: quieter microphone, asks Muse's service to wake it. Open: level of a new recording, the service's answer.)
 7. Everyday use: see [next.md](next.md). (0.7.0, getting around: installed 2026-12-29 12:47; starts and syncs; the user tried the buttons: all good. Open: the hour-long screen test.
-   0.8.0, Send to Muse and temperature: built and tested on the Mac 2026-12-29, not installed yet.)
+   0.8.0, Send to Muse and temperature: installed 2026-12-29 13:01; starts, syncs, and the sensor answers (23.3 °C, 56%).
+   Open: Send to Muse with the real services, the temperature against a thermometer, the hour-long screen test.)
 
 Step 1 passes after 3 hours of repeated screen, SD card, Wi-Fi and sleep tests with no crashes
 and no steady memory loss (shortened from 24 hours on 2026-12-26: ChronInkle's trouble was screens

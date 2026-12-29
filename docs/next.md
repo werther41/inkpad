@@ -1,6 +1,6 @@
 # inkpad: next versions
 
-From a few days of everyday use of 0.6.3 (87% battery left) and an interview on 2026-12-29. 0.7.0 was installed on 2026-12-29 and works; 0.8.0 is built and tested on the Mac, not installed yet; 0.9.0 is not built.
+From a few days of everyday use of 0.6.3 (87% battery left) and an interview on 2026-12-29. 0.7.0 was installed on 2026-12-29 and works; 0.8.0 was installed the same day; 0.9.0 is not built.
 "Agreed" was chosen or asked for by the user; "proposed" is a detail filled in, open to change.
 
 ## 0.7.0: getting around
@@ -35,7 +35,7 @@ Quick actions A, full screen.
 - How Send to Muse works: [muse.md](muse.md). A recording that can't go now says why, and stays in Recordings.
 - The board has an SHTC3 at I2C address 0x70. Waveshare's demo (07_I2C_SHTC3) switches on no power for it and takes off 1.5 °C, since the sensor
   runs warm; inkpad does the same (`components/core/climate.cpp`). It is read once a minute, together with the clock. Setup, Tests and checks,
-  Device check shows one decimal. Not proven on the device yet.
+  Device check shows one decimal. It answers on the device (2026-12-29); not compared with a thermometer yet.
   Compare with a thermometer, just after waking and after 10 minutes awake, before trusting the number.
 
 ## 0.9.0: books over Wi-Fi
