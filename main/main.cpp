@@ -1,5 +1,6 @@
 // inkpad: starts everything, then runs the screen and buttons from one task.
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <sys/time.h>
@@ -36,6 +37,17 @@ std::atomic<uint32_t> s_bootHold{300};
 RTC_DATA_ATTR uint32_t s_resumeMagic;
 RTC_DATA_ATTR uint8_t s_resume[sizeof(Place)];
 constexpr uint32_t kResumeMagic = 0x52534D34;
+
+// Readings of the temperature sensor, to find out how much inkpad warms itself. Kept through standby and
+// written to the USB log once it is plugged in; the oldest make room.
+struct AirReading {
+    uint32_t when, awake;          // seconds
+    int16_t celsius100, humidity10;  // as shown, with the fixed correction
+    uint8_t usb, charging;
+};
+constexpr int kAirReadings = 300;
+RTC_DATA_ATTR AirReading s_air[kAirReadings];
+RTC_DATA_ATTR uint32_t s_airCount;  // ever added since they were last written out
 
 App s_app;
 Model s_model;
@@ -112,11 +124,29 @@ void readPower() {
     musechat::setPower(s_model.battery, p.millivolts, p.charging, p.usb);
 }
 
+void keepAirReading() {
+    const Climate& c = s_model.climate;
+    if (!c.ok) return;
+    s_air[s_airCount++ % kAirReadings] = {static_cast<uint32_t>(s_model.now), static_cast<uint32_t>(nowMs() / 1000), static_cast<int16_t>(std::lround(c.celsius * 100)),
+                                          static_cast<int16_t>(std::lround(c.humidity * 10)), s_model.usb, s_model.charging};
+    // Only at the second reading on USB in a row: right after plugging in, the computer isn't listening yet.
+    static int onUsb = 0;
+    onUsb = s_model.usb ? onUsb + 1 : 0;
+    if (onUsb < 2) return;
+    for (uint32_t i = s_airCount > kAirReadings ? s_airCount - kAirReadings : 0; i < s_airCount; i++) {
+        const AirReading& r = s_air[i % kAirReadings];
+        ESP_LOGI("air", "%lu awake %lu s, %.2f C, %.1f%%, usb %d, charging %d", static_cast<unsigned long>(r.when), static_cast<unsigned long>(r.awake), r.celsius100 / 100.0,
+                 r.humidity10 / 10.0, r.usb, r.charging);
+        if (i % 20 == 19) vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    s_airCount = 0;
+}
+
 void readOthers() {
     readClock();
     // Together with the clock, so that the screen is redrawn no more often than before.
     static std::string at = "never";
-    if (s_model.time != at && !s_model.rec.busy()) at = s_model.time, s_model.climate = climate::read();
+    if (s_model.time != at && !s_model.rec.busy()) at = s_model.time, s_model.climate = climate::read(), keepAirReading();
     s_model.wifi = net::state();
     s_model.wifiOn = net::allowed();
     s_model.address = net::address();
