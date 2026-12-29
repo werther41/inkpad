@@ -105,7 +105,7 @@ bool sd::write(const std::string& path, const std::string& data) {
         return false;
     }
     unlink(path.c_str());
-    return rename(temporary.c_str(), path.c_str()) == 0;
+    return ::rename(temporary.c_str(), path.c_str()) == 0;
 }
 
 bool sd::remove(const std::string& path) {
@@ -113,6 +113,11 @@ bool sd::remove(const std::string& path) {
     if (!mount()) return false;
     struct stat st;
     return unlink(path.c_str()) == 0 || stat(path.c_str(), &st) != 0;
+}
+
+bool sd::rename(const std::string& from, const std::string& to) {
+    Lock lock(s_mutex);
+    return size(from) >= 0 && remove(to) && ::rename(from.c_str(), to.c_str()) == 0;
 }
 
 int64_t sd::size(const std::string& path) {

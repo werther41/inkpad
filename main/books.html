@@ -1,0 +1,118 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Add books to inkpad</title>
+<style>
+body{font:18px/1.4 system-ui;max-width:34em;margin:2em auto;padding:0 1em;color:#111;background:#fff}
+h1{margin:0 0 .6em}h2{margin:1.6em 0 .4em}
+input[type=text]{font:inherit;font-size:1.6em;letter-spacing:.2em;width:7em;padding:.3em}
+button,.pick{font:inherit;padding:.6em 1em;background:#111;color:#fff;border:1px solid #111;border-radius:.3em;cursor:pointer;display:inline-block}
+button.quiet{background:#fff;color:#111;padding:.3em .7em}
+.drop{border:2px dashed #888;border-radius:.4em;padding:1.6em 1em;text-align:center}.drop.over{border-color:#111;background:#eee}
+.pick:focus-within{outline:3px solid #06c}.pick input{position:absolute;opacity:0;width:1px;height:1px}
+ul{list-style:none;padding:0;margin:0}li{display:flex;gap:1em;align-items:center;border-top:1px solid #ccc;padding:.6em 0}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}small{color:#555;display:block}.bad{color:#a00}progress{width:100%}
+[hidden]{display:none!important}
+</style>
+<h1>Add books to inkpad</h1>
+<form id="enter"><p><label for="code">Type the code on inkpad's screen:</label><p><input id="code" type="text" inputmode="numeric" autocomplete="off" maxlength="6" autofocus> <button>Open</button></form>
+<p id="message" class="bad" role="alert"></p>
+<main id="main" hidden>
+<div class="drop" id="drop"><p>Drop EPUB or Markdown files here, or</p><label class="pick">Choose files<input id="files" type="file" multiple accept=".epub,.md,.markdown,application/epub+zip,text/markdown"></label></div>
+<ul id="uploads" aria-live="polite"></ul>
+<h2 id="heading">On inkpad</h2><p id="room"></p><ul id="books"></ul>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const lost = "inkpad doesn't answer. Is Add books still open on its screen?";
+let code = "", queue = [], busy = false;
+const mb = n => n < 1e5 ? Math.max(1, Math.round(n / 1e3)) + " KB" : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB";
+function call(method, url, body, progress) {
+  return new Promise(done => {
+    const x = new XMLHttpRequest();
+    x.open(method, url);
+    x.setRequestHeader("X-Code", code);
+    if (progress) x.upload.onprogress = e => progress(e.loaded);
+    else x.timeout = 30000;
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch {} done({ok: x.status === 200, status: x.status, ...j}); };
+    x.onerror = x.ontimeout = x.onabort = () => done({ok: false, status: 0, error: lost});
+    x.send(body);
+  });
+}
+function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
+async function refresh() {
+  const r = await call("GET", "/books");
+  $("message").textContent = r.ok ? "" : r.error;
+  if (!r.ok) return r;
+  $("heading").textContent = "On inkpad: " + r.books.length + (r.books.length === 1 ? " book" : " books");
+  $("room").textContent = r.free > 1e9 ? "" : mb(r.free) + " free";
+  $("books").replaceChildren(...r.books.map(b => {
+    const li = el("li"), text = el("div", b.title);
+    text.append(el("small", [b.author, mb(b.bytes), b.percent < 0 ? "" : b.percent + "% read"].filter(Boolean).join(" · ")));
+    if (b.problem) text.append(el("small", b.problem, "bad"));
+    const del = el("button", "Delete", "quiet");
+    del.setAttribute("aria-label", "Delete " + b.title);
+    del.onclick = async () => {
+      if (!confirm("Delete “" + b.title + "” from inkpad?")) return;
+      del.disabled = true;
+      const d = await call("DELETE", "/books?id=" + b.id);
+      await refresh();
+      if (!d.ok) $("message").textContent = d.error;
+    };
+    li.append(text, del);
+    return li;
+  }));
+  if (r.books.some(b => !b.known) && !busy) setTimeout(() => { if (!busy) refresh(); }, 2000);  // titles are still being read
+  return r;
+}
+// The address has to stay short, so a very long name is cut before its ending.
+function shortName(name) {
+  name = name.normalize("NFC");
+  const dot = name.lastIndexOf("."), end = dot < 0 ? "" : name.slice(dot);
+  let stem = [...(dot < 0 ? name : name.slice(0, dot))];
+  const size = () => { try { return encodeURIComponent(stem.join("") + end).length; } catch { return 0; } };
+  while (stem.length > 1 && size() > 360) stem.pop();
+  return stem.join("") + end;
+}
+function add(files) {
+  for (const f of files) {
+    const li = el("li"), text = el("div", f.name), state = el("small", "Waiting…");
+    text.append(state); li.append(text); $("uploads").append(li);
+    queue.push({f, text, state});
+  }
+  if (!busy) run();
+}
+async function run() {
+  busy = true;
+  while (queue.length) {
+    const {f, text, state} = queue.shift();
+    const fail = why => { state.textContent = why; state.className = "bad"; };
+    let where;
+    try { where = "name=" + encodeURIComponent(shortName(f.name)); } catch { fail("This file name can't be used."); continue; }
+    const check = await call("GET", "/check?" + where + "&bytes=" + f.size);
+    if (check.status === 409) {
+      if (!confirm("inkpad already has “" + f.name + "”. Replace it? Your place in it is kept.")) { state.textContent = "Not added"; continue; }
+      where += "&replace=1";
+    } else if (!check.ok) { fail(check.error); continue; }
+    const bar = el("progress"); bar.max = f.size; bar.value = 0; bar.setAttribute("aria-label", "Uploading " + f.name);
+    text.append(bar);
+    state.textContent = "Uploading…";
+    const r = await call("PUT", "/books?" + where, f, n => { bar.value = n; state.textContent = n < f.size ? "Uploading… " + mb(n) + " of " + mb(f.size) : "Saving…"; });
+    bar.remove();
+    if (r.ok) state.textContent = "Added"; else fail(r.error);
+    await refresh();
+  }
+  busy = false;
+  refresh();
+}
+$("enter").onsubmit = async e => {
+  e.preventDefault();
+  code = $("code").value.replace(/\D/g, "");
+  if (code.length !== 6) { $("message").textContent = "The code has 6 digits."; return; }
+  if ((await refresh()).ok) { $("enter").hidden = true; $("main").hidden = false; }
+};
+$("files").onchange = e => { add([...e.target.files]); e.target.value = ""; };
+const drop = $("drop");
+addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) drop.classList.remove("over"); });
+addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); if (!$("main").hidden) add([...e.dataTransfer.files]); });
+addEventListener("beforeunload", e => { if (busy) e.preventDefault(); });
+</script>

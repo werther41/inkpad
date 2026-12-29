@@ -56,6 +56,7 @@ void stop();
 Wifi state();
 bool wait(uint32_t ms, const volatile bool* cancel);  // true once connected
 std::string address();
+void fast(bool on);  // without power saving, which slows uploads down
 bool resolves(const char* host);
 std::vector<std::string> scan();
 bool startAccessPoint(const char* name, const std::string& password);
@@ -69,6 +70,15 @@ bool isOpen();
 bool saved();  // true once after new settings were saved
 std::string password();
 }  // namespace portal
+
+// The page for adding and deleting books, on the home Wi-Fi.
+namespace bookpage {
+void opening();     // for the screen, until open() is done
+bool open();        // with a new code
+void close();       // an upload that is still going on is thrown away
+bool used();        // true once after a browser asked for something
+Adding snapshot();
+}  // namespace bookpage
 
 namespace diag {
 BootKind bootKind();
@@ -131,6 +141,7 @@ struct View {  // what the screens show; copied quickly
     std::shared_ptr<const books::Shelf> shelf;
     bool lookingForBooks = false;
     Reading reading;
+    int bookChanges = 0;  // how many bookChanged() are done
 };
 void init();
 View view();
@@ -149,6 +160,8 @@ void recordingsChanged(bool send);       // saves the list, and perhaps sends wh
 void recordingRemoved(int64_t id);
 void clearMuse();
 void listBooks();                            // looks at what is on the card now
+void addBooks(bool open);                     // opens or closes the page for it
+int bookChanged(int64_t id);                 // a file was added, replaced or deleted. Returns view().bookChanges from before.
 void openBook(const App::BookRequest& r, int textSize);  // the answer is in view().reading
 void bookMoved(const App::BookPlace& p);     // remembered at once, saved a little later
 void saveBooks();                            // waits for the card; before sleep or power off

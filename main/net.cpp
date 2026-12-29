@@ -113,6 +113,10 @@ void net::stop() {
 void net::allow(bool on) { s_allowed = on; }
 bool net::allowed() { return s_allowed; }
 
+void net::fast(bool on) {
+    if (const esp_err_t err = esp_wifi_set_ps(on ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM); err != ESP_OK) ESP_LOGW(TAG, "power saving: %s", esp_err_to_name(err));
+}
+
 Wifi net::state() { return s_state; }
 
 bool net::wait(uint32_t ms, const volatile bool* cancel) {

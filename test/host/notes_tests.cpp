@@ -461,6 +461,8 @@ static void testRandomButtons(int seed) {
             s->adopt(files);
             m.shelf = s;
             m.lookingForBooks = rng() % 2;
+            m.adding.phase = static_cast<Adding::Phase>(rng() % 4), m.adding.code = "123456", m.adding.web.newest = rng() % 2 ? books::idOf("a.epub") : 0;
+            m.address = "192.168.1.123";
         }
         if (!requests.empty() && rng() % 3) {  // the answers come later, one by one
             const auto r = requests.front();
@@ -482,6 +484,9 @@ static void testRandomButtons(int seed) {
         const Screen was2 = a.screen();
         const Action act = a.onButton(e, m);
         follow(act);
+        if (act == Action::StartAdding) CHECK(a.screen() == Screen::AddBooks);
+        // However that screen is left, the page is closed, or everything is on the way to sleep.
+        if (was2 == Screen::AddBooks && a.screen() != was2 && a.screen() != Screen::PowerMenu) CHECK(act == Action::StopAdding || act == Action::Sleep);
         if (act == Action::StartRecording || act == Action::StartTalking) {
             if (was2 != Screen::Recording) CHECK((act == Action::StartTalking) == (was2 == Screen::Muse));  // there it tries the same again
             if (act == Action::StartTalking) CHECK(m.muse.paired() && !m.muse.waiting && m.wifiOn);
@@ -510,7 +515,7 @@ static void testRandomButtons(int seed) {
             const Place p = a.place();
             App woke;
             woke.restore(p);
-            if (a.screen() < Screen::Recording && a.screen() != Screen::BookMenu && a.screen() != Screen::MuseMenu && a.screen() != Screen::Contents && a.screen() != Screen::TextSizes) CHECK(woke.screen() == a.screen());
+            if (a.screen() < Screen::AddBooks && a.screen() != Screen::BookMenu && a.screen() != Screen::MuseMenu && a.screen() != Screen::Contents && a.screen() != Screen::TextSizes) CHECK(woke.screen() == a.screen());
             a = woke;
             m.reading = {};
             requests.clear();

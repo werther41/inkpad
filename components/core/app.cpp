@@ -514,7 +514,7 @@ void drawStandby(Canvas& c, const Model& m) {
 
 const char* screenName(Screen s) {
     static const char* const names[] = {"Home", "Todos", "Notes", "Folder", "Note", "Recordings", "Recording details", "Books", "Reading", "Book menu", "Contents", "Muse", "Muse menu", "Setup", "Tests", "Stability test", "Screen test",
-                                        "Device check", "Text size", "Recording", "Recording saved", "Quick actions", "Standby", "Powered off", "Battery empty"};
+                                        "Device check", "Text size", "Add books", "Recording", "Recording saved", "Quick actions", "Standby", "Powered off", "Battery empty"};
     return names[static_cast<int>(s)];
 }
 
@@ -720,10 +720,10 @@ void App::drawMuse(Canvas& c, const Model& m) const {
 
 // ---- Books ----
 
-// The books that are on the card come first in the list.
+// The books that are on the card come first in the list. After them comes "Add books", with the number of books as its index.
 int App::shelfIndex(const Model& m) const {
     const int count = m.shelf ? m.shelf->count() : 0;
-    if (!count) return -1;
+    if (!count || addRow_) return count;
     if (shelfKey_)
         for (int i = 0; i < count; i++)
             if (m.shelf->list[i].id == shelfKey_) return i;
@@ -799,15 +799,16 @@ void App::drawBooks(Canvas& c, const Model& m) const {
         if (!m.sdOk) paragraph(c, 146, "No SD card found. Turn inkpad off, insert one, then turn it on.");
         else if (!m.shelf || m.lookingForBooks) paragraph(c, 146, "Looking for books…");
         else {
-            const int y = paragraph(c, 146, "No books yet. On your computer, copy EPUB or Markdown files into the folder “books” on the SD card.");
-            paragraph(c, y + 16, "Power inkpad off before you take the card out: hold PWR, then choose Power off.");
+            paragraph(c, 146, "No books yet. Add EPUB or Markdown files from your phone or computer.");
         }
-        hints(c, {"Hold middle button: back"});
-        return;
     }
-    c.fill(M, 116, kWidth - 2 * M, 1);
     const int sel = shelfIndex(m);
-    const Range r = screenful(std::vector<int>(count, 82), sel, kHeight - 80 - 126);
+    c.fill(M, 678, kWidth - 2 * M, 1);
+    menuRow(c, 715, "Add books", "", sel == count);
+    hints(c, {"Up/Down: move", sel == count ? "Press: open" : "Press: read", "Hold: back"});
+    if (!count) return;
+    c.fill(M, 116, kWidth - 2 * M, 1);
+    const Range r = screenful(std::vector<int>(count, 82), std::min(sel, count - 1), 680 - 126);
     for (int i = r.begin, y = 154; i < r.end; i++, y += 82) {
         const auto& e = m.shelf->list[i];
         const bool on = i == sel;
@@ -817,8 +818,45 @@ void App::drawBooks(Canvas& c, const Model& m) const {
         const std::string below = !e.error.empty() ? "Can't be opened" : !e.known ? "" : !e.author.empty() ? e.author : notes::folderOf(e.path);
         c.text(M + 4, y + 34, ellipsize(below, fonts::r22, kWidth - 2 * M - 8), fonts::r22, Align::Left, !on);
     }
-    more(c, r, count);
-    hints(c, {"Up/Down: move", "Press: read", "Hold: back"});
+    if (r.end - r.begin < count) c.text(kWidth / 2, 654, num(r.begin + 1) + " to " + num(r.end) + " of " + num(count), fonts::r22, Align::Center);
+}
+
+void App::drawAddBooks(Canvas& c, const Model& m) const {
+    title(c, "Add books");
+    hints(c, {"Hold middle button: close"});
+    const Adding& a = m.adding;
+    if (a.phase == Adding::Failed) {
+        paragraph(c, 146, "The page couldn't start. Hold the middle button, then try again.", fonts::b26);
+        return;
+    }
+    if (!m.sdOk) {
+        paragraph(c, 146, "No SD card found. Turn inkpad off, insert one, then turn it on.");
+        return;
+    }
+    if (m.wifi != Wifi::Connected || m.address.empty()) {
+        paragraph(c, 146, m.wifi == Wifi::NotSetUp ? "Set up Wi-Fi first: Setup, Set up Wi-Fi."
+                          : !m.wifiOn              ? "Wi-Fi is off. Turn it on in Setup."
+                          : m.wifi == Wifi::Failed ? "Couldn't connect to Wi-Fi. inkpad tries again every minute."
+                                                   : "Connecting to Wi-Fi…");
+        return;
+    }
+    if (a.phase != Adding::Open) {
+        paragraph(c, 146, "Starting…");
+        return;
+    }
+    int y = paragraph(c, 146, "1. On a phone or computer on the same Wi-Fi, open this address:");
+    c.text(M, y + 12, "http://" + m.address, fonts::b34);
+    y = paragraph(c, y + 72, "2. Type this code there:");
+    c.text(M, y + 18, a.code.substr(0, 3) + " " + a.code.substr(3), fonts::b64);
+    y += 86;
+    c.fill(M, y, kWidth - 2 * M, 1);
+    y += 34;
+    const BookWeb::State& w = a.web;
+    const auto line = [&](const std::string& s, const Font& f) { c.text(M, y, ellipsize(s, f, kWidth - 2 * M), f), y += 38; };
+    if (!w.receiving.empty()) line("Receiving", fonts::b26), line(w.receiving, fonts::r26);
+    else if (!w.error.empty()) paragraph(c, y, w.error, fonts::b26);
+    else if (w.added && !w.last.empty()) line(num(w.added) + (w.added == 1 ? " book added" : " books added"), fonts::b26), line(w.last, fonts::r26);
+    else paragraph(c, y, "You can also delete books there. The page closes when you leave this screen, or after 10 minutes without use.");
 }
 
 void App::drawReading(Canvas& c, const Model& m) const {
@@ -1098,6 +1136,7 @@ Place App::place() const {
     Screen s = shown(screen_ == Screen::PowerMenu ? before_ : screen_);
     if (s == Screen::MuseMenu || (s == Screen::TextSizes && sizeFrom_ == Screen::MuseMenu)) s = Screen::Muse;
     if (s == Screen::BookMenu || s == Screen::Contents || (s == Screen::TextSizes && sizeFrom_ == Screen::Reading)) s = Screen::Reading;
+    if (s == Screen::AddBooks) s = Screen::Books;
     p.screen = static_cast<uint8_t>(s);
     p.from = static_cast<uint8_t>(from_);
     p.home = homeSel_, p.setup = setupSel_, p.tools = toolsSel_, p.list = listSel_, p.folderSel = folderSel_, p.page = page_;
@@ -1127,7 +1166,7 @@ void App::restore(const Place& p) {
 
 uint32_t App::idleLimitMs(const Model& m) const {
     if (m.soak.running || m.nav.running || m.rec.busy() || m.playing) return 0;
-    if (m.portal == Portal::Open || m.portal == Portal::Opening || m.muse.pairing()) return 10 * kMinute;
+    if (m.portal == Portal::Open || m.portal == Portal::Opening || m.muse.pairing() || screen_ == Screen::AddBooks) return 10 * kMinute;
     if (m.muse.waiting) return 12 * kMinute;  // Muse can work for a while
     if (m.sync.state == Sync::Running || m.transcribing) return 45 * kMinute;  // the first sync can take a while
     return (screen_ == Screen::Note || screen_ == Screen::Reading ? 15 : 5) * kMinute;
@@ -1143,7 +1182,7 @@ Action App::open(int64_t id, Screen from) {
 
 Action App::record(const Model& m) {
     // Not where the microphone, the memory or the button itself is needed for something else.
-    if (screen_ == Screen::Check || screen_ == Screen::PowerMenu || screen_ == Screen::MuseMenu || m.muse.pairing() || m.soak.running || m.nav.running ||
+    if (screen_ == Screen::Check || screen_ == Screen::PowerMenu || screen_ == Screen::MuseMenu || screen_ == Screen::AddBooks || m.muse.pairing() || m.soak.running || m.nav.running ||
         m.portal == Portal::Open || m.portal == Portal::Opening || m.rec.busy())
         return Action::None;
     const bool talk = screen_ == Screen::Muse || (screen_ == Screen::Recording && recFrom_ == Screen::Muse);  // or trying again after a failure
@@ -1172,6 +1211,7 @@ Action App::jumpTo(Screen to, const Model& m) {
     switch (was) {
         case Screen::Recorded: kind_ = voice::Kind::Note; return Action::KeepRecording;
         case Screen::TextSizes: return Action::SaveTextSize;
+        case Screen::AddBooks: return Action::StopAdding;
         case Screen::OneRecording: return m.playing ? Action::StopPlaying : Action::None;
         case Screen::Setup: return m.portal == Portal::Open || m.portal == Portal::Opening ? Action::StopPortal : Action::None;
         case Screen::Muse: return to != Screen::Muse && m.muse.pairing() && m.muse.phase != MusePhase::Stopping ? Action::MuseCancel : Action::None;
@@ -1227,7 +1267,7 @@ Action App::select(const Model& m) {
             homeSel_ = sel_;
             if (kHome[sel_].screen == Screen::Notes) listSel_ = 0;
             if (kHome[sel_].screen == Screen::Muse) talk_ = 0, talkPage_ = 0;
-            if (kHome[sel_].screen == Screen::Books) shelfSel_ = 0, shelfKey_ = 0;
+            if (kHome[sel_].screen == Screen::Books) shelfSel_ = 0, shelfKey_ = 0, addRow_ = false;
             show(kHome[homeSel_].screen);
             return screen_ == Screen::Books ? Action::ListBooks : Action::None;
         case Screen::Todos: {
@@ -1295,7 +1335,11 @@ Action App::select(const Model& m) {
         }
         case Screen::Books: {
             const int at = shelfIndex(m);
-            if (at < 0) return Action::None;
+            if (at == (m.shelf ? m.shelf->count() : 0)) {
+                if (m.soak.running || m.muse.pairing()) return Action::None;
+                show(Screen::AddBooks);
+                return Action::StartAdding;
+            }
             const auto& e = m.shelf->list[at];
             shelfSel_ = at, shelfKey_ = e.id;
             if (e.id != book_) moved_ = false;
@@ -1404,6 +1448,10 @@ Action App::back(const Model& m) {
         case Screen::Tools: show(Screen::Setup); return Action::None;
         case Screen::TextSizes: show(sizeFrom_); return Action::SaveTextSize;
         case Screen::Reading: show(Screen::Books); return Action::None;
+        case Screen::AddBooks:
+            if (m.adding.web.newest) shelfKey_ = m.adding.web.newest, addRow_ = false;  // ready to be opened
+            show(Screen::Books);
+            return Action::StopAdding;
         case Screen::BookMenu:
         case Screen::Contents: show(Screen::Reading); return Action::None;
         case Screen::Folder: show(Screen::Notes); return Action::None;
@@ -1450,10 +1498,12 @@ void App::move(int step, bool round, const Model& m) {
             if (m.reading.book && m.reading.book->id == book_ && jump_ < 0) within(static_cast<int>(m.reading.book->chapters.size()));
             break;
         case Screen::Books:
-            if (const int at = shelfIndex(m); at >= 0) {
-                sel_ = at;
-                within(m.shelf->count());
-                shelfSel_ = sel_, shelfKey_ = m.shelf->list[sel_].id;
+            {
+                const int count = m.shelf ? m.shelf->count() : 0;
+                sel_ = shelfIndex(m);
+                within(count + 1);
+                addRow_ = sel_ == count;
+                if (!addRow_) shelfSel_ = sel_, shelfKey_ = m.shelf->list[sel_].id;
             }
             break;
         case Screen::Reading: turn(step, m); break;
@@ -1576,6 +1626,7 @@ void App::render(Canvas& c, const Model& m) const {
         case Screen::Folder: drawFolder(c, m, folder_, sel_); break;
         case Screen::Recordings: drawRecordings(c, m); break;
         case Screen::Books: drawBooks(c, m); break;
+        case Screen::AddBooks: drawAddBooks(c, m); break;
         case Screen::Reading: drawReading(c, m); break;
         case Screen::BookMenu: drawBookMenu(c, m); break;
         case Screen::Contents: drawContents(c, m); break;

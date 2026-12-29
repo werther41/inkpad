@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include "board/board.h"
 #include "core/reader.h"
 #include "esp_crt_bundle.h"
@@ -25,7 +26,7 @@ constexpr const char *kTodoFile = "todo.txt", *kEditsFile = "edits.txt";
 constexpr int64_t kAfterChangeMs = 3000, kRegularMs = 15 * 60 * 1000, kRetryMs = 5 * 60 * 1000;
 constexpr size_t kMaxReply = 4 * 1024 * 1024;
 
-enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize, Beeps, Wifi, Recordings, Removed, ClearMuse, ListBooks, OpenBook };
+enum class Job : uint8_t { Open, SaveEdits, OpenPortal, ClosePortal, Settings, Connect, CheckCard, TextSize, Beeps, Wifi, Recordings, Removed, ClearMuse, ListBooks, OpenBook, AddBooks, BookChanged };
 struct Item {
     Job job;
     int size;
@@ -399,7 +400,7 @@ std::unique_ptr<books::Source> bookFile(const std::string& path) {
     if (f->size() < 0) return nullptr;
     return f;
 }
-Reader s_reader(bookFile);  // work task only
+std::optional<Reader> s_reader(bookFile);  // work task only
 
 // Call with s_mutex held. Others may still be reading the old one, so it is replaced.
 template <class F>
@@ -449,6 +450,19 @@ void lookForBooks() {
     });
 }
 
+void bookChanged(int64_t id) {
+    s_reader.emplace(bookFile);  // it may still hold the old file
+    {
+        std::lock_guard lock(s_mutex);
+        s_view.reading = {};
+        changeShelf([&](books::Shelf& s) {
+            if (books::Entry* e = s.find(id)) e->bytes = -1;  // so that its title is read again, even if the size is the same
+        });
+    }
+    lookForBooks();
+    change([](work::View& v) { v.bookChanges++; });
+}
+
 // Reads the title and author of one book that is new.
 void nextDetails() {
     std::shared_ptr<const books::Shelf> shelf;
@@ -493,14 +507,13 @@ void openBook() {
     const int64_t start = nowMs();
     Reading answer;
     if (path.empty()) answer.request = r.number, answer.error = "This book isn't on the SD card any more.";
-    else answer = s_reader.open(r, path, size);
+    else answer = s_reader->open(r, path, size);
     ESP_LOGI(TAG, "book: %d ms, section %d of %u, %d pages, %u KB external free", static_cast<int>(nowMs() - start), answer.part ? answer.part->section + 1 : 0,
              answer.book ? static_cast<unsigned>(answer.book->sections.size()) : 0, answer.part ? answer.part->count() : 0,
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
     change([&](work::View& v) { v.reading = answer; });
 }
 
-// Whatever can wait until nothing else is asked for. Returns how long to sleep, or 0 if there is more to do.
 // Hands a recording to the Muse chat once that is free.
 bool toMuse() {
     const voice::Recording r = voicebox::forMuse();
@@ -510,9 +523,10 @@ bool toMuse() {
     return true;
 }
 
+// Whatever can wait until nothing else is asked for. Returns how long to sleep, or 0 if there is more to do.
 int64_t inBetween() {
     if (toMuse()) return 0;
-    if (s_reader.ahead()) return s_reader.prepare(), 0;
+    if (s_reader->ahead()) return s_reader->prepare(), 0;
     bool details;
     int64_t save;
     {
@@ -659,6 +673,11 @@ void workTask(void*) {
             case Job::Removed: voicebox::forget(i.id); break;
             case Job::ListBooks: lookForBooks(); break;
             case Job::OpenBook: openBook(); break;
+            case Job::BookChanged: bookChanged(i.id); break;
+            case Job::AddBooks:
+                if (i.size) bookpage::open();
+                else bookpage::close();
+                break;
         }
     }
 }
@@ -711,6 +730,15 @@ void work::recordingsChanged(bool send) { add(Job::Recordings, send); }
 void work::clearMuse() { add(Job::ClearMuse); }
 void work::recordingRemoved(int64_t id) { add(Job::Removed, 0, id); }
 
+void work::addBooks(bool open) {
+    if (open) bookpage::opening();
+    add(Job::AddBooks, open);
+}
+int work::bookChanged(int64_t id) {
+    const int before = view().bookChanges;
+    add(Job::BookChanged, 0, id);
+    return before;
+}
 void work::listBooks() { add(Job::ListBooks); }
 void work::openBook(const App::BookRequest& r, int textSize) {
     {

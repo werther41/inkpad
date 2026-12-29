@@ -352,7 +352,110 @@ void readThrough(const std::string& path, const std::string& data, int size, boo
 std::string sampleEpub() { return zipped(sampleBook()); }
 std::unique_ptr<books::Source> memorySource(const std::string& s) { return std::make_unique<Memory>(s); }
 
+// The Add books page: names, limits, broken uploads. What was there before must survive whatever goes wrong.
+static void testBookWeb() {
+    CHECK(bookFileName("Walden.epub") == "Walden.epub" && bookFileName("C:\\fakepath\\a.MD") == "a.MD" && bookFileName("../../inkpad/x.md") == "x.md");
+    CHECK(bookFileName("What? A: \"B\" <c>|*.epub") == "What A B c.epub" && bookFileName(" ._.x .epub") == "x.epub" && bookFileName("a\nb.epub") == "ab.epub");
+    CHECK(bookFileName("Émile.epub") == "Émile.epub" && bookFileName("\xC3.epub").empty() && bookFileName("\xED\xA0\x80.epub").empty() && bookFileName("a\xC0\xAF.md").empty());
+    for (const char* n : {"", ".epub", "a.pdf", "a", "epub", "?.epub", "...epub", "a.epub/", "a.epub.exe"}) CHECK(bookFileName(n).empty());
+    CHECK(bookFileName(std::string(300, 'x') + ".epub").size() == 125);
+
+    struct Disk : BookWeb::Card {
+        std::map<std::string, std::string> files;
+        std::string temporary;
+        books::Shelf list;
+        int64_t free = 1000LL << 20;
+        int failAt = -1, writes = 0;
+        bool fine() { return writes++ != failAt; }
+        std::shared_ptr<const books::Shelf> shelf() override { return std::make_shared<books::Shelf>(list); }
+        int64_t freeBytes() override { return free; }
+        bool names(std::vector<std::string>& out) override {
+            for (const auto& [n, d] : files) if (n.find('/') == std::string::npos) out.push_back(n);
+            return true;
+        }
+        bool begin() override { return temporary.clear(), fine(); }
+        bool append(const void* d, size_t n) override { return fine() && (temporary.append(static_cast<const char*>(d), n), true); }
+        bool finish(const std::string& n) override { return fine() && (files[n] = std::move(temporary), temporary.clear(), true); }
+        void discard() override { temporary.clear(); }
+        bool remove(const std::string& p) override { return files.erase(p) == 1; }
+        void changed(int64_t) override {
+            std::vector<std::pair<std::string, int64_t>> all;
+            for (const auto& [n, d] : files) all.push_back({n, static_cast<int64_t>(d.size())});
+            list.adopt(all);
+        }
+    } disk;
+    disk.files = {{"Old.epub", "old"}, {"Deep/in.md", "deep"}};
+    disk.changed(0);
+    int shown = 0;
+    BookWeb web(disk, "004217", [&] { shown++; });
+    const auto ask = [&](BookWeb& w, const char* method, const char* path, const std::string& query, const std::string& body = "", size_t breakAt = SIZE_MAX, const char* code = "004217") {
+        size_t at = 0;
+        return w.handle({method, path, query, code, static_cast<int64_t>(body.size()), [&, body](char* to, size_t n) {
+                             n = std::min({n, body.size() - at, size_t{1460}, breakAt - std::min(at, breakAt)});
+                             memcpy(to, body.data() + at, n);
+                             at += n;
+                             return static_cast<int>(n);
+                         }});
+    };
+    std::string big(200000, 'x');
+    for (size_t i = 0; i < big.size(); i++) big[i] = static_cast<char>(i * 7 + i / 251);
+    CHECK(ask(web, "PUT", "/books", "name=New%20one.epub", big).status == 200 && disk.files["New one.epub"] == big);
+    CHECK(web.state().added == 1 && web.state().last == "New one.epub" && web.state().newest == books::idOf("New one.epub") && web.state().receiving.empty() && shown == 2);
+    CHECK(ask(web, "GET", "/books", "").json.find("\"path\":\"New one.epub\"") != std::string::npos);
+    // The same name, whatever the capitals: only with a yes, and it keeps the name there is.
+    CHECK(ask(web, "GET", "/check", "name=old.EPUB&bytes=5").status == 409 && ask(web, "PUT", "/books", "name=old.EPUB", "12345").status == 409 && disk.files["Old.epub"] == "old");
+    CHECK(ask(web, "PUT", "/books", "name=old.EPUB&replace=1", "12345").status == 200 && disk.files["Old.epub"] == "12345" && !disk.files.count("old.EPUB"));
+    CHECK(ask(web, "GET", "/check", "name=a.epub&bytes=104857600").status == 200 && ask(web, "GET", "/check", "name=a.epub&bytes=104857601").status == 413);
+    CHECK(ask(web, "GET", "/check", "name=a.md&bytes=4194305").status == 413 && ask(web, "GET", "/check", "name=a.md&bytes=0").status == 400 && ask(web, "GET", "/check", "name=a.md&bytes=-4").status == 400);
+    CHECK(ask(web, "GET", "/check", "name=a.pdf&bytes=5").status == 415 && ask(web, "GET", "/check", "bytes=5").status == 415);
+    disk.free = 21LL << 20;
+    CHECK(ask(web, "GET", "/check", "name=a.md&bytes=1048576").status == 200 && ask(web, "GET", "/check", "name=a.md&bytes=1048577").status == 507);
+    disk.free = -1;
+    CHECK(ask(web, "GET", "/check", "name=a.md&bytes=5").status == 500);
+    disk.free = 1000LL << 20;
+    // The connection breaks, or the card fails, at any point: nothing changes.
+    const auto before = disk.files;
+    for (size_t at = 0; at < big.size(); at += 9973) CHECK(ask(web, "PUT", "/books", "name=Old.epub&replace=1", big, at).status == 400 && disk.files == before && disk.temporary.empty());
+    for (int i = 0; i < 9; i++) {
+        disk.writes = 0, disk.failAt = i;
+        CHECK(ask(web, "PUT", "/books", "name=Old.epub&replace=1", big).status == 500 && disk.files == before && disk.temporary.empty() && !web.state().error.empty() && web.state().receiving.empty());
+    }
+    disk.failAt = -1;
+    // Only books in the list can be deleted.
+    CHECK(ask(web, "DELETE", "/books", "id=12345").status == 404 && ask(web, "DELETE", "/books", "").status == 404 && disk.files == before);
+    CHECK(ask(web, "DELETE", "/books", "id=" + std::to_string(books::idOf("Deep/in.md"))).status == 200 && !disk.files.count("Deep/in.md") && disk.files.size() == 2);
+    CHECK(ask(web, "GET", "/settings", "").status == 404 && ask(web, "POST", "/books", "").status == 404);
+    // Ten wrong codes, and even the right one is refused.
+    for (int i = 0; i < 10; i++) CHECK(ask(web, "PUT", "/books", "name=z.epub", "12345", SIZE_MAX, i % 2 ? "" : "004218").status == 403);
+    CHECK(ask(web, "GET", "/books", "").status == 429 && !disk.files.count("z.epub"));
+
+    // The screens.
+    Model m;
+    m.sdOk = true, m.wifi = Wifi::Connected, m.address = "192.168.1.5";
+    m.shelf = disk.shelf();
+    App a;
+    a.show(Screen::Books);
+    a.onButton({Button::Up, Press::Tap}, m);  // the row below the last book
+    CHECK(a.onButton({Button::Middle, Press::Tap}, m) == Action::StartAdding && a.screen() == Screen::AddBooks);
+    CHECK(a.onButton({Button::Boot, Press::Hold}, m) == Action::None && a.idleLimitMs(m) == 600000);
+    App woke;
+    woke.restore(a.place());
+    CHECK(woke.screen() == Screen::Books);
+    m.adding.web.newest = books::idOf("New one.epub");
+    CHECK(a.onButton({Button::Middle, Press::Hold}, m) == Action::StopAdding && a.screen() == Screen::Books);
+    CHECK(a.onButton({Button::Middle, Press::Tap}, m) == Action::OpenBook && a.bookRequest().id == books::idOf("New one.epub"));
+    a.show(Screen::AddBooks);
+    a.onButton({Button::Power, Press::Hold}, m);
+    CHECK(a.onButton({Button::Middle, Press::Tap}, m) == Action::StopAdding && a.screen() == Screen::Home);
+    m.shelf = nullptr;  // no books yet: it is the only thing to choose
+    App none;
+    none.show(Screen::Books);
+    none.onButton({Button::Down, Press::Tap}, m);
+    CHECK(none.onButton({Button::Middle, Press::Tap}, m) == Action::StartAdding);
+}
+
 void testBooks() {
+    testBookWeb();
     testInflate();
     testHtml();
     testEpub();

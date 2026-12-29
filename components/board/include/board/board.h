@@ -67,6 +67,7 @@ bool read(const std::string& path, std::string& out);
 // Replaces the file as a whole: after a power cut there is either the old or the new one.
 bool write(const std::string& path, const std::string& data);
 bool remove(const std::string& path);  // true if it is gone
+bool rename(const std::string& from, const std::string& to);  // takes the place of a file already there
 // For audio, in pieces. Nothing stays open in between, so a power cut loses only the last piece.
 bool appendData(const std::string& path, const void* data, size_t size);
 bool overwrite(const std::string& path, size_t offset, const std::string& data);

@@ -5,6 +5,7 @@
 #include <vector>
 #include "books/book.h"
 #include "books/shelf.h"
+#include "core/book_web.h"
 #include "core/buttons.h"
 #include "core/climate.h"
 #include "core/canvas.h"
@@ -63,6 +64,13 @@ struct NavTest {
     std::string stuckOn;
 };
 
+// The page for adding books.
+struct Adding {
+    enum Phase : uint8_t { Off, Opening, Open, Failed } phase = Off;
+    std::string code;
+    BookWeb::State web;
+};
+
 // Everything the screens show that comes from the outside.
 struct Model {
     std::string version;
@@ -92,6 +100,7 @@ struct Model {
     int64_t docFailed = 0;                                  // a note that couldn't be opened
     std::shared_ptr<const books::Shelf> shelf;              // null until read from the card
     bool lookingForBooks = false;
+    Adding adding;
     Reading reading;
     int64_t up = 0;  // milliseconds since it was switched on
     RecorderState rec;
@@ -102,7 +111,7 @@ struct Model {
 
 enum class Screen : uint8_t {
     Home, Todos, Notes, Folder, Note, Recordings, OneRecording, Books, Reading, BookMenu, Contents, Muse, MuseMenu, Setup, Tools, Soak, NavTest, Check, TextSizes,  // those up to here can be returned to
-    Recording, Recorded, PowerMenu /* Quick actions */, Standby, PoweredOff, BatteryEmpty
+    AddBooks, Recording, Recorded, PowerMenu /* Quick actions */, Standby, PoweredOff, BatteryEmpty
 };
 const char* screenName(Screen s);
 int shownSeconds(int recorded);  // what the recording screen counts: every second at first, later every 5
@@ -111,7 +120,7 @@ enum class Action {
     None, Sleep, PowerOff, StartPortal, StopPortal, StartSoak, StopSoak, StartNavTest, StopNavTest, RefreshCheck,
     MusePair, MuseConfirm, MuseCancel, MuseRetry, MuseClear, StartTalking, AskMuse, OpenNote, TickTodo, SyncNow, SaveTextSize, SwitchBeeps, SwitchWifi,
     StartRecording, KeepRecording, DeleteRecording, SetKind, RetryRecording, Play, StopPlaying,
-    ListBooks, OpenBook, BookMoved
+    ListBooks, OpenBook, BookMoved, StartAdding, StopAdding
 };
 
 // Where the person is. Plain data, because it is kept through sleep.
@@ -168,6 +177,7 @@ private:
     uint32_t offset_ = 0;
     BookRequest want_ = {};
     bool asking_ = false, moved_ = false;
+    bool addRow_ = false;  // "Add books", below the list, is selected
     voice::Kind kind_ = voice::Kind::Note;
     bool sure_ = false;  // pressed Delete or Power off once
     std::string folder_, tick_, message_;
@@ -201,6 +211,7 @@ private:
     void turn(int step, const Model& m);
     int shelfIndex(const Model& m) const;
     void drawBooks(Canvas& c, const Model& m) const;
+    void drawAddBooks(Canvas& c, const Model& m) const;
     void drawReading(Canvas& c, const Model& m) const;
     void drawBookMenu(Canvas& c, const Model& m) const;
     void drawContents(Canvas& c, const Model& m) const;

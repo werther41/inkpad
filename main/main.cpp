@@ -182,6 +182,7 @@ void readOthers() {
     s_model.up = nowMs();
     s_model.gemini = v.gemini;
     s_model.shelf = v.shelf;
+    s_model.adding = bookpage::snapshot();
     s_model.lookingForBooks = v.lookingForBooks;
     s_model.reading = v.reading;
     const voicebox::View r = voicebox::view();
@@ -234,9 +235,10 @@ bool draw(bool force, bool full = false) {
     memcpy(s_resume, &place, sizeof place);
     s_resumeMagic = kResumeMagic;
     voicebox::stop();
-    work::saveBooks();
     musechat::stop(true);
     portal::close();
+    bookpage::close();
+    work::saveBooks();
     net::stop();
     diag::log("sleep, battery " + std::to_string(s_model.battery) + "% " + std::to_string(s_model.batteryMv) + " mV");
     s_app.show(Screen::Standby);
@@ -248,9 +250,10 @@ bool draw(bool force, bool full = false) {
     esp_task_wdt_delete(nullptr);  // waiting for the test to stop can take a while
     soak::stop(true);
     voicebox::stop();
-    work::saveBooks();
     musechat::stop(false);
     portal::close();
+    bookpage::close();
+    work::saveBooks();
     net::stop();
     diag::log(last == Screen::BatteryEmpty ? "power off: battery empty" : "power off");
     s_resumeMagic = 0;
@@ -308,6 +311,8 @@ void act(Action a) {
         case Action::Play: voicebox::play(s_app.recordingId()); break;
         case Action::StopPlaying: voicebox::stopPlaying(); break;
         case Action::ListBooks: work::listBooks(); break;
+        case Action::StartAdding: work::addBooks(true); break;
+        case Action::StopAdding: work::addBooks(false); break;
         case Action::OpenBook: work::openBook(s_app.bookRequest(), s_model.textSize); break;
         case Action::BookMoved:
             if (!navtest::snapshot().running) work::bookMoved(s_app.bookPlace());  // the screen test must not lose anyone's place
@@ -399,6 +404,7 @@ void uiTask(void*) {
             work::connect();
         }
         s_model.soak = soak::snapshot();
+        if (bookpage::used()) lastInput = nowMs();
         const uint32_t limit = s_app.idleLimitMs(s_model);
         if (!limit) lastInput = nowMs();
         else if (nowMs() - lastInput > limit) {

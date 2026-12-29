@@ -891,6 +891,21 @@ static void pictures(const std::string& dir) {
     save(dir, "39-no-books", b, m);
     m.shelf = shelf;
     save(dir, "40-books", b, m);
+    {
+        App d;
+        d.show(Screen::Books);
+        d.onButton(tap(Button::Up), m);
+        save(dir, "60-books-add", d, m);
+        d.onButton(tap(Button::Middle), m);
+        Model q = m;
+        q.address = "192.168.68.75";
+        q.adding.phase = Adding::Open, q.adding.code = "482913";
+        save(dir, "61-add-books", d, q);
+        q.adding.web.receiving = "Pride and Prejudice.epub";
+        save(dir, "62-add-books-receiving", d, q);
+        q.adding.web.receiving.clear(), q.adding.web.last = "Pride and Prejudice.epub", q.adding.web.added = 2;
+        save(dir, "63-add-books-added", d, q);
+    }
     App home;
     save(dir, "1-home", home, m);
     home.onButton(tap(Button::Down), m);

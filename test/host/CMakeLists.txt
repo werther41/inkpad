@@ -15,6 +15,9 @@ foreach(g basic sync buttons buttons2 voice books)
   add_test(NAME ${g} COMMAND tests ${CMAKE_BINARY_DIR} ${g})
 endforeach()
 
+add_executable(web ../web/web_main.cpp ${CORE} ${NOTES} ${VOICE} ${BOOKS} ../../components/muse/protocol.cpp ../../components/cjson/cJSON.c)
+target_include_directories(web PRIVATE ../../components/core/include ../../components/notes/include ../../components/voice/include ../../components/books/include ../../components/muse/include ../../components/cjson)
+
 find_package(CURL)
 if(CURL_FOUND)
   add_executable(live ../server/live.cpp ${NOTES} ${VOICE} ../../components/cjson/cJSON.c)

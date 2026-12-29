@@ -1,6 +1,6 @@
 # inkpad: next versions
 
-From a few days of everyday use of 0.6.3 (87% battery left) and an interview on 2026-12-29. 0.7.0 was installed on 2026-12-29 and works; 0.8.0 was installed the same day; 0.9.0 is not built.
+From a few days of everyday use of 0.6.3 (87% battery left) and an interview on 2026-12-29. 0.7.0 was installed on 2026-12-29 and works; 0.8.0 was installed the same day; 0.9.0 is built and tested on the Mac, not installed yet.
 "Agreed" was chosen or asked for by the user; "proposed" is a detail filled in, open to change.
 
 ## 0.7.0: getting around
@@ -44,6 +44,7 @@ Quick actions A, full screen.
 | Books, Add books: a page on the home Wi-Fi, opened with the address and short code on the screen. Upload, list and delete EPUB and Markdown books. It closes when you leave the screen. | Agreed |
 | Uploads go to a temporary file first, so a broken upload never leaves half a book. | Proposed |
 
+- "Add books" is the last row of Books, always in view; Up from the first book reaches it. How it works: [books.md](books.md). (Placement: proposed.)
 - The page is plain HTTP, so it must not show or change any settings or tokens.
 - Short reads keep going through the synced "reading" folder in Notes.
 
