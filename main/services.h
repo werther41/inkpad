@@ -107,6 +107,9 @@ void load();
 void saveList();
 void forget(int64_t id);  // deletes the audio
 bool anyWaiting();
+std::string audioFile(int64_t id);
+voice::Recording forMuse();     // the oldest that can go to Muse now; id 0: none
+void sentToMuse(int64_t id);    // saveList() must follow
 int64_t audioBytes(int64_t id);
 size_t readAudio(int64_t id, size_t offset, void* data, size_t size);
 int send(const voice::Config& c, voice::Cloud& cloud, notes::Api& api, const std::function<bool()>& cancelled,
@@ -165,6 +168,7 @@ void refresh();  // looks again at what is set up
 MuseState snapshot();
 void screenOpen(bool open);  // often, from the main task: connects while the Muse screen is showing
 void ask();                  // sends what voicebox::startTalking() recorded
+bool ask(const voice::Recording& r);  // its audio, or its text if it is long. False: not now. Waits for the card.
 void retry();                // connects again, and sends the last one again if there was no answer
 void pair();
 void confirm();

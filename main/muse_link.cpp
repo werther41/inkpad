@@ -523,7 +523,14 @@ private:
     }
 
     bool send(const Question& q) {
-        if (!q.audio) return link_->request(ServiceType::Daemon, chat_, "/chat/stream", muse::chatBody(tokens_.node, q.text), true) || (lost_ = true, false);
+        if (!q.audio) {
+            constexpr size_t kPart = 6000;
+            const std::string body = muse::chatBody(tokens_.node, q.text);
+            bool ok = link_->request(ServiceType::Daemon, chat_, "/chat/stream", body.substr(0, kPart), body.size() <= kPart);
+            for (size_t at = kPart; ok && at < body.size() && !cancel_ && !refused_; at += kPart)
+                ok = link_->more(chat_, body.substr(at, kPart), at + kPart >= body.size()) && link_->run(0, [] { return false; }, handler_);
+            return ok || (lost_ = true, false);
+        }
         std::string before, after;
         muse::voiceBody(tokens_.node, before, after);
         if (!link_->request(ServiceType::Daemon, chat_, "/chat/stream", before, false)) return lost_ = true, false;

@@ -5,14 +5,15 @@
 #include <string>
 #include <vector>
 #include "notes/sync.h"
+#include "voice/wav.h"
 
 // Voice recordings and their way to the notes server. No hardware in here.
 namespace voice {
-enum class Kind : uint8_t { Note, Todo };
+enum class Kind : uint8_t { Note, Todo, Muse };  // Muse: a question. Up to 20 s it gets the audio, longer ones as text.
 enum class Stage : uint8_t {
     Waiting,  // to be transcribed
     Ready,    // transcribed; to be sent to the notes server
-    Saved     // there. The audio stays for 30 days.
+    Saved     // there, or with Muse. The audio stays for 30 days.
 };
 
 struct Recording {
@@ -28,6 +29,8 @@ struct Recording {
     std::vector<std::string> items;  // todos
     std::string path;  // where the note goes; decided before sending, so a lost answer can't make a second one
     int before = -1;   // how often the first todo was in the file before sending; -1: never sent
+    bool audioForMuse() const { return kind == Kind::Muse && seconds < kMaxTalkSeconds; }
+    bool forMuse() const { return kind == Kind::Muse && !failed && (stage == Stage::Ready || (stage == Stage::Waiting && audioForMuse())); }  // can go now
     std::string name() const;  // the title or the todos; empty until transcribed
 };
 

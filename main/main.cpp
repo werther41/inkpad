@@ -98,7 +98,7 @@ void readClock() {
     if (s_model.time[0] == '0') s_model.time.erase(0, 1);
     s_model.day = text("%A");
     s_model.date = text("%B ") + std::to_string(t.tm_mday);
-    s_model.shortDate = text("%A, %b ") + std::to_string(t.tm_mday);
+    s_model.shortDate = text("%a, %b ") + std::to_string(t.tm_mday);
 }
 
 void readPower() {
@@ -114,6 +114,9 @@ void readPower() {
 
 void readOthers() {
     readClock();
+    // Together with the clock, so that the screen is redrawn no more often than before.
+    static std::string at = "never";
+    if (s_model.time != at && !s_model.rec.busy()) at = s_model.time, s_model.climate = climate::read();
     s_model.wifi = net::state();
     s_model.wifiOn = net::allowed();
     s_model.address = net::address();

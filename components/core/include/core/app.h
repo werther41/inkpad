@@ -6,6 +6,7 @@
 #include "books/book.h"
 #include "books/shelf.h"
 #include "core/buttons.h"
+#include "core/climate.h"
 #include "core/canvas.h"
 #include "core/document.h"
 #include "core/soak.h"
@@ -66,7 +67,7 @@ struct NavTest {
 struct Model {
     std::string version;
     std::string time, day, date;  // "2:14 PM", "Saturday", "December 26"; time empty if unknown
-    std::string shortDate;        // "Saturday, Dec 26"
+    std::string shortDate;        // "Sat, Dec 26"
     Wifi wifi = Wifi::Off;
     bool wifiOn = true;           // the switch in Setup
     std::string wifiName, address;
@@ -76,6 +77,7 @@ struct Model {
     bool sdOk = false, clockOk = false, powerChipOk = false;
     int sdTotalMb = 0, sdFreeMb = 0;
     int crashReports = 0;
+    Climate climate;
     Portal portal = Portal::Off;
     std::string portalName, portalPassword;
     SoakRecord soak;

@@ -53,7 +53,7 @@ void request(const std::string& model, Kind kind, std::string& before, std::stri
         cJSON_AddItemToArray(required, cJSON_CreateString(name));
     };
     field("speech", typed("boolean"));
-    if (kind == Kind::Note) {
+    if (kind != Kind::Todo) {
         field("text", typed("string"));
         field("title", typed("string"));
     } else {
@@ -64,7 +64,7 @@ void request(const std::string& model, Kind kind, std::string& before, std::stri
     cJSON* input = cJSON_AddArrayToObject(j.get(), "input");
     cJSON* ask = typed("text");
     cJSON_AddItemToArray(input, ask);
-    cJSON_AddStringToObject(ask, "text", (std::string(kCommon) + (kind == Kind::Note ? kNote : kTodo)).c_str());
+    cJSON_AddStringToObject(ask, "text", (std::string(kCommon) + (kind != Kind::Todo ? kNote : kTodo)).c_str());
     cJSON* audio = typed("audio");
     cJSON_AddItemToArray(input, audio);
     cJSON_AddStringToObject(audio, "mime_type", "audio/wav");
@@ -138,8 +138,8 @@ Transcript readReply(int http, const std::string& reply, Kind kind) {
             if (s.compare(0, std::string(mark).size(), mark) == 0) s.erase(0, std::string(mark).size());
         if (!s.empty() && std::find(t.items.begin(), t.items.end(), s) == t.items.end()) t.items.push_back(s);
     }
-    if (cJSON_IsFalse(notes::get(j.get(), "speech")) || (kind == Kind::Note ? t.text.empty() : t.items.empty()))
-        return fail(Transcript::NoSpeech, kind == Kind::Note ? "No speech was heard in this recording." : "No todos were heard in this recording.");
+    if (cJSON_IsFalse(notes::get(j.get(), "speech")) || (kind != Kind::Todo ? t.text.empty() : t.items.empty()))
+        return fail(Transcript::NoSpeech, kind != Kind::Todo ? "No speech was heard in this recording." : "No todos were heard in this recording.");
     t.result = Transcript::Ok;
     return t;
 }

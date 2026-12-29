@@ -12,6 +12,7 @@
 #include "services.h"
 #include "muse_parts.h"
 #include "voice/wav.h"
+#include "notes/library.h"
 
 namespace {
 constexpr const char *TAG = "muse", *kFile = "/sd/inkpad/muse.json";
@@ -57,7 +58,9 @@ void layout(int64_t changed, bool all = false) {
         if (!all && e.id != changed)
             for (const auto& o : old)
                 if (o->id == e.id) d = o;
-        docs.push_back(d ? d : layoutTalk(e.id, e.you.empty() ? e.spoken ? "(a spoken message)" : "" : e.you, e.muse, e.error, size));
+        // A long question in full would push the answer pages away.
+        const std::string you = e.you.empty() ? e.spoken ? "(a spoken message)" : "" : e.spoken || e.you.size() <= 300 ? e.you : notes::cutUtf8(e.you, 280) + "…";
+        docs.push_back(d ? d : layoutTalk(e.id, you, e.muse, e.error, size));
     }
     change([&](MuseState& m) { m.talk = docs; });
 }
@@ -103,17 +106,22 @@ public:
         return s_question || s_open || nowMs() - s_openAt < kLingerMs;
     }
     bool next(musechat::Question& q) override {
+        std::string file = voicebox::kTalkFile;
         {
             std::lock_guard lock(s_mutex);
             if (!s_question || s_sent) return false;
+            if (const muse::Exchange* e = s_chat.find(s_asked)) {
+                if (!e->spoken) return q.text = e->you, true;
+                if (e->recording) file = voicebox::audioFile(e->recording);
+            }
         }
-        const int64_t size = sd::size(voicebox::kTalkFile);
+        const int64_t size = sd::size(file);
         if (size <= static_cast<int64_t>(voice::kWavHeader)) {
             failed("The recording is gone. Say it again.");
             return false;
         }
         q.audio = static_cast<size_t>(size);
-        q.read = [](size_t at, void* to, size_t n) { return sd::readAt(voicebox::kTalkFile, at, to, n); };
+        q.read = [file](size_t at, void* to, size_t n) { return sd::readAt(file, at, to, n); };
         return true;
     }
     muse::Health health() override {
@@ -128,7 +136,7 @@ public:
         if (!s_cancel) change([&](MuseState& m) { m.phase = p, m.note = note; });
     }
     void heard(const std::string& said) override {
-        editAsked([&](muse::Exchange& e) { e.you = said; });
+        editAsked([&](muse::Exchange& e) { if (e.spoken) e.you = said; });
     }
     void answered(const std::string& text) override {
         editAsked([&](muse::Exchange& e) { e.muse = text, e.error.clear(); });
@@ -235,6 +243,8 @@ void musechat::load() {
     {
         std::lock_guard lock(s_mutex);
         if (s_question) return;  // asked before the card was read. Rare; the old chat stays on the card.
+        // The power went while it was asking.
+        if (!c.list.empty() && c.list.back().muse.empty() && c.list.back().error.empty()) c.list.back().error = "inkpad stopped before the answer came. Look in the Muse app on your phone.";
         s_chat = std::move(c);
         s_loaded = true;
     }
@@ -284,18 +294,31 @@ void musechat::screenOpen(bool open) {
     if (start && !s_active && net::allowed() && (net::state() == Wifi::Connected || net::state() == Wifi::Connecting)) launch(false);
 }
 
-void musechat::ask() {
+namespace {
+bool begin(const voice::Recording* r) {
     int64_t id;
     {
         std::lock_guard lock(s_mutex);
-        if (s_question) return;
-        id = s_asked = s_chat.add().id;
+        if (s_question || (r && (!s_loaded || !s_state.paired() || s_state.pairing()))) return false;
+        muse::Exchange& e = s_chat.add();
+        if (r && r->audioForMuse()) e.recording = r->id;
+        else if (r) e.spoken = false, e.you = r->text;
+        id = s_asked = e.id;
         s_question = true, s_sent = false, s_gaveUp = false;
         s_state.failed = false;
         s_state.waiting = true;
         s_state.note.clear();
     }
     layout(id);
+    return true;
+}
+}  // namespace
+
+void musechat::ask() { begin(nullptr); }
+bool musechat::ask(const voice::Recording& r) {
+    if (!begin(&r)) return false;
+    save();
+    return true;
 }
 
 void musechat::retry() {

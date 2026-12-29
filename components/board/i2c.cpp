@@ -9,7 +9,7 @@ struct Device {
     uint8_t address;
     i2c_master_dev_handle_t handle;
 };
-Device s_devices[] = {{0x34, nullptr}, {0x51, nullptr}, {0x18, nullptr}};  // power chip, clock, sound
+Device s_devices[] = {{0x34, nullptr}, {0x51, nullptr}, {0x18, nullptr}, {0x70, nullptr}};  // power chip, clock, sound, temperature
 
 i2c_master_dev_handle_t find(uint8_t address) {
     for (auto& d : s_devices)
@@ -42,6 +42,11 @@ esp_err_t i2c::init() {
 esp_err_t i2c::read(uint8_t address, uint8_t reg, uint8_t* data, size_t len) {
     auto h = find(address);
     return h ? i2c_master_transmit_receive(h, &reg, 1, data, len, 50) : ESP_ERR_INVALID_STATE;
+}
+
+esp_err_t i2c::receive(uint8_t address, uint8_t* data, size_t len) {
+    auto h = find(address);
+    return h ? i2c_master_receive(h, data, len, 50) : ESP_ERR_INVALID_STATE;
 }
 
 esp_err_t i2c::write(uint8_t address, uint8_t reg, const uint8_t* data, size_t len) {

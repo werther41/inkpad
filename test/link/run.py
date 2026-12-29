@@ -225,7 +225,7 @@ class Muse:
             self.check(body == {"node_id": "gadget-f70518", "message": "", "output_modality": "text",
                                 "items": [{"type": "file", "mime_type": "audio/wav", "filename": "voice_note.wav"}]}, "voice body")
         else:
-            self.check(body == {"node_id": "gadget-f70518", "message": "Hello?", "output_modality": "text"}, "chat body")
+            self.check(body == {"node_id": "gadget-f70518", "message": "x" * int(opt.get("env", {}).get("LETTERS", 0)) or "Hello?", "output_modality": "text"}, "chat body")
         me, it = "u%d" % stream, "a%d" % stream
         mine = {"message_id": it, "reply_to_message_id": me, "session_id": "s1"}
         other = {"message_id": "zz", "reply_to_message_id": "u9", "session_id": "s1"}
@@ -261,6 +261,7 @@ CASES = {
     "answer": ({}, {"text": HELLO, "error": "", "access": "access-1"}),
     "long answer": ({"words": LONG}, {"text": "".join(LONG).strip(), "error": ""}),
     "spoken": ({"env": {"AUDIO": "200044"}}, {"text": HELLO, "error": "", "heard": "What was said", "sent": 1}),
+    "long text": ({"env": {"LETTERS": "15000"}}, {"text": HELLO, "error": "", "sent": 1}),
     "card fails": ({"env": {"AUDIO": "200044", "CARD_FAILS": "1"}}, {"text": "", "error": "SD card"}),
     "too long": ({"too_long": 1, "env": {"AUDIO": "2000044"}}, {"text": "", "error": "too long"}),
     "two questions": ({"answers": 2, "env": {"QUESTIONS": "2"}}, {"text": HELLO + "|" + HELLO, "error": "", "connections": 1, "sent": 2}),

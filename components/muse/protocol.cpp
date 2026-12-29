@@ -412,6 +412,7 @@ std::string Chat::pack() const {
         cJSON_AddStringToObject(o, "you", e.you.c_str());
         cJSON_AddStringToObject(o, "muse", e.muse.c_str());
         cJSON_AddStringToObject(o, "error", e.error.c_str());
+        if (e.recording) cJSON_AddNumberToObject(o, "recording", static_cast<double>(e.recording));
     }
     return print(j);
 }
@@ -423,10 +424,13 @@ bool Chat::unpack(const std::string& s, Chat& out) {
     out.list.clear();
     const cJSON* o;
     cJSON_ArrayForEach(o, a) {
-        const cJSON* id = get(o, "id");
-        const int64_t n = cJSON_IsNumber(id) && id->valuedouble > 0 && id->valuedouble < 1e15 ? static_cast<int64_t>(id->valuedouble) : 0;
+        const auto number = [&](const char* key) {
+            const cJSON* v = get(o, key);
+            return cJSON_IsNumber(v) && v->valuedouble > 0 && v->valuedouble < 1e15 ? static_cast<int64_t>(v->valuedouble) : 0;
+        };
+        const int64_t n = number("id");
         if (n <= (out.list.empty() ? 0 : out.list.back().id)) continue;
-        out.list.push_back({n, !cJSON_IsFalse(get(o, "spoken")), str(o, "you"), str(o, "muse"), str(o, "error")});
+        out.list.push_back({n, !cJSON_IsFalse(get(o, "spoken")), str(o, "you"), str(o, "muse"), str(o, "error"), number("recording")});
         if (out.list.size() > kMax) out.list.erase(out.list.begin());
     }
     return true;

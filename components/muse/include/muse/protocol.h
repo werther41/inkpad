@@ -90,7 +90,8 @@ private:
 struct Exchange {
     int64_t id = 0;
     bool spoken = true;
-    std::string you, muse, error;  // you: empty until Muse has written it down
+    std::string you, muse, error;  // you: empty until Muse has written it down. Not spoken: the text to send.
+    int64_t recording = 0;         // the voice recording to send; 0: the last one made on the Muse screen
 };
 struct Chat {
     std::vector<Exchange> list;  // oldest first

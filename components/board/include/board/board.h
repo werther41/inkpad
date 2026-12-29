@@ -4,12 +4,14 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "core/climate.h"
 #include "esp_err.h"
 
 namespace i2c {
 esp_err_t init();
 esp_err_t read(uint8_t address, uint8_t reg, uint8_t* data, size_t len);
 esp_err_t write(uint8_t address, uint8_t reg, const uint8_t* data, size_t len);
+esp_err_t receive(uint8_t address, uint8_t* data, size_t len);  // without naming a register
 }  // namespace i2c
 
 // E-paper panel. Use from one task only.
@@ -30,6 +32,11 @@ esp_err_t init();
 Status read();
 void off();  // may return while USB is plugged in
 }  // namespace power
+
+// SHTC3 temperature and humidity sensor.
+namespace climate {
+Climate read();  // takes about 25 ms
+}  // namespace climate
 
 // PCF85063 clock chip, kept in UTC.
 namespace rtc {

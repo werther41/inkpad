@@ -35,7 +35,7 @@ public:
     bool next(musechat::Question& q) override {
         if (!left || asking) return false;
         if (const int s = number("PAUSE", 0); s && sent && esp_timer_get_time() - online < s * 1000000LL) return false;
-        q.text = "Hello?";
+        q.text = getenv("LETTERS") ? std::string(number("LETTERS", 0), 'x') : "Hello?";
         q.audio = audio;
         q.read = [](size_t at, void* to, size_t n) -> size_t {
             if (getenv("CARD_FAILS") && at > 20000) return 0;

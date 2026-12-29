@@ -100,7 +100,7 @@ Sent sendTodos(const Config& c, notes::Api& api, Host& host, Recording& r) {
 }  // namespace
 
 std::string Recording::name() const {
-    if (kind == Kind::Note) return title;
+    if (kind != Kind::Todo) return title;
     std::string s;
     for (const auto& i : items) s += (s.empty() ? "" : ", ") + i;
     return s;
@@ -148,7 +148,7 @@ bool Recordings::unpack(const std::string& s, Recordings& out) {
         Recording r;
         r.id = notes::number(o, "id");
         const int64_t kind = notes::number(o, "kind"), stage = notes::number(o, "stage");
-        if (r.id <= 0 || kind < 0 || kind > 1 || stage < 0 || stage > 2) continue;
+        if (r.id <= 0 || kind < 0 || kind > 2 || stage < 0 || stage > 2) continue;
         r.when = notes::number(o, "when");
         r.seconds = static_cast<int>(notes::number(o, "seconds"));
         r.kind = static_cast<Kind>(kind);
@@ -163,6 +163,7 @@ bool Recordings::unpack(const std::string& s, Recordings& out) {
         const cJSON* i;
         cJSON_ArrayForEach(i, notes::get(o, "items")) if (cJSON_IsString(i)) r.items.push_back(i->valuestring);
         if (r.stage == Stage::Ready && r.kind == Kind::Todo && r.items.empty()) r.stage = Stage::Waiting;
+        if (r.stage == Stage::Ready && r.kind == Kind::Muse && r.text.empty()) r.stage = Stage::Waiting;
         out.list.push_back(std::move(r));
     }
     std::sort(out.list.begin(), out.list.end(), [](const Recording& a, const Recording& b) { return a.id > b.id; });
@@ -223,7 +224,7 @@ int process(const Config& c, Cloud& cloud, notes::Api& api, Host& host) {
     bool gemini = c.gemini, server = c.server;
     for (Recording r : host.waiting()) {
         if (host.cancelled()) break;
-        if (r.failed || r.stage == Stage::Saved) continue;
+        if (r.failed || r.stage == Stage::Saved || r.forMuse()) continue;  // what is for Muse goes another way
         if (r.stage == Stage::Waiting) {
             if (!gemini) continue;
             if (r.tries >= kMaxTries) {
@@ -252,7 +253,7 @@ int process(const Config& c, Cloud& cloud, notes::Api& api, Host& host) {
             if (t.result == Transcript::Key || t.result == Transcript::Later) gemini = false;  // the others would fare the same
             if (r.stage != Stage::Ready || host.cancelled()) continue;
         }
-        if (!server) continue;
+        if (!server || r.kind == Kind::Muse) continue;
         const Sent s = r.kind == Kind::Note ? sendNote(c, api, host, r) : sendTodos(c, api, host, r);
         if (s == Sent::Yes) {
             r.stage = Stage::Saved;

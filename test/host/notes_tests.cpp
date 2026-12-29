@@ -438,12 +438,12 @@ static void testRandomButtons(int seed) {
                 r.id = n * 1000 + rng() % 3;
                 r.when = rng() % 4 ? 1700000000 + rng() : 0;
                 r.seconds = rng() % 300;
-                r.kind = static_cast<voice::Kind>(rng() % 2);
+                r.kind = static_cast<voice::Kind>(rng() % 3);
                 r.stage = static_cast<voice::Stage>(rng() % 3);
                 r.failed = r.stage != voice::Stage::Saved && rng() % 3 == 0;
                 if (r.failed) r.error = "Something went wrong.";
                 if (r.stage != voice::Stage::Waiting) {
-                    if (r.kind == voice::Kind::Note) r.title = "Title", r.text = std::string(rng() % 900, 'a') + "\n\nb c";
+                    if (r.kind != voice::Kind::Todo) r.title = "Title", r.text = std::string(rng() % 900, 'a') + "\n\nb c";
                     else r.items.assign(1 + rng() % 30, "Call Sam");
                 }
                 if (m.library && !m.library->notes.empty()) r.path = m.library->notes[0].path;
@@ -722,6 +722,17 @@ void testVoice() {
     c.server = false;
     process(c, g, s, p), process(c, g, s, p);
     CHECK(g.calls == 7 && p.all.list[0].stage == Stage::Ready);
+
+    // For Muse: a short one stays as it is, a long one is written down. Neither goes to the notes server.
+    c.server = true;
+    p.all.list = {recording(1700000800, Kind::Muse), recording(1700000700, Kind::Muse)};
+    p.all.list[0].seconds = 20, p.all.list[1].seconds = 19;
+    g.says[1700000800] = "Trip: Where to?";
+    const size_t notes = s.notes.size();
+    CHECK(!p.all.list[0].forMuse() && p.all.list[1].forMuse());
+    CHECK(process(c, g, s, p) == 0 && process(c, g, s, p) == 0 && g.calls == 8 && s.notes.size() == notes);
+    CHECK(p.all.list[0].stage == Stage::Ready && p.all.list[0].forMuse() && !p.all.list[0].text.empty() && p.all.list[0].path.empty() && p.all.list[1].stage == Stage::Waiting);
+    CHECK(Recordings::unpack(p.all.pack(), back) && back.list[0].kind == Kind::Muse && back.list[0].forMuse());
 }
 
 // Lost answers, power cuts, a full card and edits by others: every recording must end up on the server exactly once.

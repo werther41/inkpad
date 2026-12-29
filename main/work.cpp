@@ -81,6 +81,11 @@ bool saveTodos(bool content) {
     return (!content || sd::write(std::string(kFolder) + kTodoFile, base)) && sd::write(std::string(kFolder) + kEditsFile, edits);
 }
 
+void add(Job j, int size = 0, int64_t id = 0) {
+    const Item i = {j, size, id};
+    if (xQueueSend(s_queue, &i, 0) != pdTRUE) ESP_LOGE(TAG, "too much to do; dropped job %d", static_cast<int>(j));
+}
+
 void plan(int64_t delay) {
     {
         std::lock_guard lock(s_mutex);
@@ -320,6 +325,7 @@ void syncOnce(notes::Library& library) {
     if (voicebox::anyWaiting()) {
         Gemini gemini(key);
         sent = voicebox::send(vc, gemini, http, Http::interrupted, [&](const std::string& c) { return app.todoContent(c); });
+        if (voicebox::forMuse().id) add(Job::Recordings);  // written down just now; the other task passes it on
     }
     notes::SyncResult r;
     if (s.complete() && !Http::interrupted()) r = notes::sync({s.vault, s.todoPath, notes::splitFolders(s.folders)}, http, card, app, library);
@@ -495,7 +501,17 @@ void openBook() {
 }
 
 // Whatever can wait until nothing else is asked for. Returns how long to sleep, or 0 if there is more to do.
+// Hands a recording to the Muse chat once that is free.
+bool toMuse() {
+    const voice::Recording r = voicebox::forMuse();
+    if (!r.id || !musechat::ask(r)) return false;
+    voicebox::sentToMuse(r.id);
+    voicebox::saveList();
+    return true;
+}
+
 int64_t inBetween() {
+    if (toMuse()) return 0;
     if (s_reader.ahead()) return s_reader.prepare(), 0;
     bool details;
     int64_t save;
@@ -647,10 +663,6 @@ void workTask(void*) {
     }
 }
 
-void add(Job j, int size = 0, int64_t id = 0) {
-    const Item i = {j, size, id};
-    if (xQueueSend(s_queue, &i, 0) != pdTRUE) ESP_LOGE(TAG, "too much to do; dropped job %d", static_cast<int>(j));
-}
 }  // namespace
 
 void work::init() {

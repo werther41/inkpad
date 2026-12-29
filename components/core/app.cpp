@@ -1,5 +1,6 @@
 #include "core/app.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include "core/text.h"
 
@@ -14,8 +15,9 @@ struct HomeRow {
 };
 constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Muse", Screen::Muse}, {"Books", Screen::Books}, {"Recordings", Screen::Recordings}, {"Setup", Screen::Setup}};
 constexpr HomeRow kTools[] = {{"Stability test", Screen::Soak}, {"Screen test", Screen::NavTest}, {"Device check", Screen::Check}};
-constexpr int kHomeRows = 6, kToolRows = 3, kSetupRows = 6, kRecent = 3, kBookRows = 4, kMuseRows = 4, kQuickRows = 4, kHomeMuse = 2;
+constexpr int kHomeRows = 6, kToolRows = 3, kSetupRows = 6, kRecent = 3, kBookRows = 4, kMuseRows = 4, kQuickRows = 4, kRecordedRows = 4, kHomeMuse = 2;
 constexpr int64_t kChooseMs = 30 * 1000;
+enum RecordedRow { KeepNoteRow, KeepTodoRow, ToMuseRow, DiscardRow };
 enum QuickRow { GoHomeRow, SyncRow, AskMuseRow, PowerOffRow };
 enum Row { OpenNoteRow, PlayRow, KindRow, TryRow, DeleteRow };
 
@@ -206,6 +208,7 @@ std::string lastBook(const Model& m) {
 
 void drawHome(Canvas& c, const Model& m, int sel) {
     c.text(M, 86, m.shortDate.empty() ? "inkpad" : m.shortDate, m.shortDate.empty() ? fonts::b42 : fonts::b34);
+    if (m.climate.ok) c.text(kRight, 88, num(std::lround(m.climate.celsius)) + " °C, " + num(std::lround(m.climate.humidity)) + "% RH", fonts::r26, Align::Right);
     int open = 0;
     int y = 212;
     if (m.todos)
@@ -371,6 +374,9 @@ void drawCheck(Canvas& c, const Model& m, const int* presses, bool bootHeld) {
     row("USB power", m.usb ? (m.charging ? "Yes, charging" : "Yes") : "No");
     row("Wi-Fi", wifiText(m.wifi));
     if (m.wifi == Wifi::Connected) row("Address", m.address);
+    char air[32];
+    snprintf(air, sizeof air, "%.1f °C, %.0f%%", m.climate.celsius, m.climate.humidity);
+    row("Temperature sensor", m.climate.ok ? air : "Not answering");
     row("Crash reports", num(m.crashReports));
     y += 6;
     c.fill(M, y, kWidth - 2 * M, 1);
@@ -604,6 +610,26 @@ void App::drawNote(Canvas& c, const Model& m) const {
 
 // ---- Muse ----
 
+namespace {
+// A recording on its way to Muse.
+const voice::Recording* toMuse(const Model& m) {
+    if (m.recordings)
+        for (const auto& r : m.recordings->list)
+            if (r.kind == voice::Kind::Muse && r.stage != voice::Stage::Saved && !r.failed) return &r;
+    return nullptr;
+}
+
+// Why a recording can't be sent to Muse now, or null.
+const char* museBlocked(const Model& m, int seconds) {
+    if (!m.muse.paired()) return "Connect to Muse first";
+    if (m.muse.pairing()) return "Muse is being connected";
+    if (m.muse.waiting || toMuse(m)) return "Muse is still busy with a question";
+    if (!m.wifiOn) return "Wi-Fi is off";
+    if (seconds >= voice::kMaxTalkSeconds && !m.gemini) return "Over 20 seconds needs a Gemini key";
+    return nullptr;
+}
+}  // namespace
+
 bool App::withMuse() const {
     const auto muse = [](Screen s) { return s == Screen::Muse || s == Screen::MuseMenu; };
     return muse(screen_) || (screen_ == Screen::Recording && muse(recFrom_)) || (screen_ == Screen::TextSizes && muse(sizeFrom_)) || (screen_ == Screen::PowerMenu && muse(before_));
@@ -666,12 +692,19 @@ void App::drawMuse(Canvas& c, const Model& m) const {
     }
     // What is going on, or what to do.
     const bool offline = m.wifi == Wifi::Failed || m.wifi == Wifi::NotSetUp;
+    // Gemini gave up on the newest recording, a moment ago.
+    const voice::Recording* newest = m.recordings && !m.recordings->list.empty() ? &m.recordings->list[0] : nullptr;
+    const bool lost = newest && newest->kind == voice::Kind::Muse && newest->failed && newest->when && m.now - newest->when < 600;
+    const voice::Recording* coming = u.waiting ? nullptr : toMuse(m);
     const std::string now = !m.wifiOn ? "Wi-Fi is off. Turn it on in Setup."
+                          : coming && !coming->error.empty() ? coming->error
+                          : coming                         ? coming->audioForMuse() || coming->stage != voice::Stage::Waiting ? "Sending…" : "Writing down what you said…"
                           : u.phase == MusePhase::Waking   ? u.note.empty() ? "Waking Muse…" : u.note
                           : u.phase == MusePhase::Sending  ? "Sending…"
                           : u.phase == MusePhase::Thinking ? "Muse is thinking…"
                           : u.waiting                      ? "Connecting…"
                           : !u.note.empty()                ? u.note
+                          : lost                           ? "That couldn't be written down. Look in Recordings."
                           : offline                        ? "No Wi-Fi connection."
                                                            : "Hold BOOT to talk to Muse";
     const int top = kHeight - 126;
@@ -874,12 +907,14 @@ static std::string recordedAt(const voice::Recording& r, time_t now) {
 }
 static std::string recordingStatus(const Model& m, const voice::Recording& r) {
     using voice::Kind, voice::Stage;
-    const bool note = r.kind == Kind::Note;
+    const bool note = r.kind == Kind::Note, muse = r.kind == Kind::Muse;
+    if (muse && r.stage == Stage::Saved) return "Sent to Muse";
     if (r.stage == Stage::Saved) return note ? "Saved to Inbox" : num(r.items.size()) + (r.items.size() == 1 ? " todo on your list" : " todos on your list");
     if (r.id == m.transcribing) return "Transcribing now";
     if (r.failed) return "Needs your attention";
-    if (r.stage == Stage::Waiting && !m.gemini) return "Needs a Gemini key";
-    if (m.sync.state == Sync::NotSetUp && r.stage == Stage::Ready) return "Needs your notes server";
+    if (muse && r.forMuse() && !m.muse.paired()) return "Connect to Muse first";
+    if (r.stage == Stage::Waiting && !m.gemini && !r.audioForMuse()) return "Needs a Gemini key";
+    if (!muse && m.sync.state == Sync::NotSetUp && r.stage == Stage::Ready) return "Needs your notes server";
     if (!m.wifiOn) return "Wi-Fi is off";
     if (m.wifi != Wifi::Connected) return "Waiting for Wi-Fi";
     if (!r.error.empty()) return "Will try again";
@@ -908,15 +943,18 @@ void App::drawRecording(Canvas& c, const Model& m) const {
 void App::drawRecorded(Canvas& c, const Model& m) const {
     title(c, "Recording saved");
     c.text(M, 137, clockText(m.rec.seconds) + " long, kept on the SD card", fonts::r26);
-    const char* const rows[][2] = {{"Note", "Transcribe to a new note in Inbox"}, {"Todo", "Add to your todo list"}, {"Discard", "Delete this recording"}};
-    for (int i = 0, y = 190; i < 3; i++, y += 124) {
+    const char* why = museBlocked(m, m.rec.seconds);
+    const char* const rows[][2] = {{"Note", "Transcribe to a new note in Inbox"}, {"Todo", "Add to your todo list"},
+                                   {"Send to Muse", why ? why : m.rec.seconds >= voice::kMaxTalkSeconds ? "Over 20 seconds, so sent as text" : "Ask it, and go to the chat"},
+                                   {"Discard", "Delete this recording"}};
+    for (int i = 0, y = 176; i < kRecordedRows; i++, y += 112) {
         const bool on = i == sel_;
-        if (on) c.fill(M, y, kWidth - 2 * M, 105);
-        else c.frame(M, y, kWidth - 2 * M, 105, 3);
-        c.text(M + 22, y + 36, rows[i][0], fonts::b34, Align::Left, !on);
-        c.text(M + 22, y + 76, rows[i][1], fonts::r24, Align::Left, !on);
+        if (on) c.fill(M, y, kWidth - 2 * M, 98);
+        else c.frame(M, y, kWidth - 2 * M, 98, 3);
+        c.text(M + 22, y + 33, rows[i][0], fonts::b34, Align::Left, !on);
+        c.text(M + 22, y + 71, rows[i][1], fonts::r24, Align::Left, !on);
     }
-    paragraph(c, 602, "If you don't choose, it becomes a note after 30 seconds.");
+    paragraph(c, 660, "If you don't choose, it becomes a note after 30 seconds.");
     hints(c, {"Up/Down: move", "Press: choose"});
 }
 
@@ -948,7 +986,7 @@ void App::drawRecordings(Canvas& c, const Model& m) const {
         const int w = c.text(kRight - 4, y, clockText(x.seconds), fonts::r22, Align::Right, !on);
         const std::string name = x.name();
         c.text(M + 4, y, ellipsize(name.empty() ? recordedAt(x, m.now) : name, fonts::b30, kWidth - 2 * M - w - 24), fonts::b30, Align::Left, !on);
-        c.text(M + 4, y + 34, (x.kind == voice::Kind::Note ? "Note: " : "Todo: ") + recordingStatus(m, x), fonts::r22, Align::Left, !on);
+        c.text(M + 4, y + 34, (x.kind == voice::Kind::Note ? "Note: " : x.kind == voice::Kind::Todo ? "Todo: " : "Muse: ") + recordingStatus(m, x), fonts::r22, Align::Left, !on);
     }
     more(c, r, count);
     hints(c, {"Up/Down: move", "Press: open", "Hold: back"});
@@ -981,7 +1019,7 @@ void App::drawOneRecording(Canvas& c, const Model& m) const {
         hints(c, {"Hold middle button: back"});
         return;
     }
-    const bool saved = r->stage == voice::Stage::Saved, note = r->kind == voice::Kind::Note;
+    const bool saved = r->stage == voice::Stage::Saved, note = r->kind != voice::Kind::Todo, muse = r->kind == voice::Kind::Muse;
     const std::string at = recordedAt(*r, m.now), name = note && !r->title.empty() ? r->title : note || r->items.empty() ? at : "Todos";
     c.text(M, 86, ellipsize(name, textWidth(name, fonts::b42) > kWidth - 2 * M ? fonts::b30 : fonts::b42, kWidth - 2 * M), textWidth(name, fonts::b42) > kWidth - 2 * M ? fonts::b30 : fonts::b42);
     c.text(M, 126, (name == at ? "" : at + ", ") + clockText(r->seconds) + " long", fonts::r24);
@@ -993,7 +1031,7 @@ void App::drawOneRecording(Canvas& c, const Model& m) const {
     std::string text = r->text;
     for (const auto& i : r->items) text += "• " + i + "\n";
     if (r->stage == voice::Stage::Waiting) {
-        text = r->id == m.transcribing ? "Gemini is listening to it." : !r->error.empty() ? r->error : !m.gemini ? "Add a Gemini key on the setup page to have it transcribed."
+        text = r->id == m.transcribing ? "Gemini is listening to it." : !r->error.empty() ? r->error : r->audioForMuse() ? "It will be sent to Muse soon." : !m.gemini ? "Add a Gemini key on the setup page to have it transcribed."
              : m.wifi != Wifi::Connected ? "It will be transcribed next time inkpad is awake and has Wi-Fi." : "It will be transcribed soon.";
         text += "\n\nThe audio is safe on the SD card.";
     } else if (!saved && !r->error.empty()) {
@@ -1031,11 +1069,11 @@ void App::drawOneRecording(Canvas& c, const Model& m) const {
         switch (rows[i]) {
             case OpenNoteRow: left = "Open note"; break;
             case PlayRow: left = m.playing == r->id ? "Stop playing" : "Play audio", right = clockText(r->seconds); break;
-            case KindRow: left = "Save as", right = note ? "Note" : "Todo"; break;
+            case KindRow: left = "Save as", right = muse ? "Muse" : note ? "Note" : "Todo"; break;
             case TryRow: left = r->failed ? "Try again" : "Try now", right = m.wifi == Wifi::Connected ? "" : "no Wi-Fi"; break;
             default:
                 left = sure_ && on ? "Press again to delete" : saved ? "Delete audio" : "Delete recording";
-                right = saved ? (note ? "note is kept" : "todos are kept") : "";
+                right = saved ? (muse ? "chat is kept" : note ? "note is kept" : "todos are kept") : "";
         }
         if (on) c.fill(12, y, kWidth - 24, 54);
         c.text(M + 4, y + 27, left, fonts::b30, Align::Left, !on);
@@ -1109,7 +1147,7 @@ Action App::record(const Model& m) {
         m.portal == Portal::Open || m.portal == Portal::Opening || m.rec.busy())
         return Action::None;
     const bool talk = screen_ == Screen::Muse || (screen_ == Screen::Recording && recFrom_ == Screen::Muse);  // or trying again after a failure
-    if (talk && (!m.muse.paired() || m.muse.waiting || !m.wifiOn)) return Action::None;
+    if (talk && (!m.muse.paired() || m.muse.waiting || toMuse(m) || !m.wifiOn)) return Action::None;
     if (screen_ != Screen::Recording && screen_ != Screen::Recorded) recFrom_ = screen_, recFromSel_ = sel_;
     show(Screen::Recording);
     return recFrom_ == Screen::Muse ? Action::StartTalking : Action::StartRecording;
@@ -1118,6 +1156,10 @@ Action App::record(const Model& m) {
 Action App::keep(voice::Kind k) {
     kind_ = k;
     leaveRecorder();
+    if (k == voice::Kind::Muse) {
+        homeSel_ = kHomeMuse, talk_ = 0, talkPage_ = 0;
+        show(Screen::Muse);
+    }
     return Action::KeepRecording;
 }
 
@@ -1283,7 +1325,8 @@ Action App::select(const Model& m) {
             return ask(b->chapters[jump_].section, 0, jump_);
         }
         case Screen::Recorded:
-            if (sel_ < 2) return keep(sel_ ? voice::Kind::Todo : voice::Kind::Note);
+            if (sel_ == ToMuseRow) return museBlocked(m, m.rec.seconds) ? Action::None : keep(voice::Kind::Muse);
+            if (sel_ != DiscardRow) return keep(sel_ == KeepTodoRow ? voice::Kind::Todo : voice::Kind::Note);
             leaveRecorder();
             return Action::DeleteRecording;
         case Screen::Recording:
@@ -1401,7 +1444,7 @@ void App::move(int step, bool round, const Model& m) {
             sure_ = false;
             within(kQuickRows);
             break;
-        case Screen::Recorded: within(3); break;
+        case Screen::Recorded: within(kRecordedRows); break;
         case Screen::BookMenu: within(kBookRows); break;
         case Screen::Contents:
             if (m.reading.book && m.reading.book->id == book_ && jump_ < 0) within(static_cast<int>(m.reading.book->chapters.size()));

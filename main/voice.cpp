@@ -417,6 +417,19 @@ void voicebox::stop() {
     }
 }
 
+std::string voicebox::audioFile(int64_t id) { return kFolder + "/" + std::to_string(id) + ".wav"; }
+
+voice::Recording voicebox::forMuse() {
+    std::lock_guard lock(s_mutex);
+    for (auto r = s_list.list.rbegin(); r != s_list.list.rend(); ++r)
+        if (r->forMuse() && r->id != s_asking) return *r;
+    return {};
+}
+
+void voicebox::sentToMuse(int64_t id) {
+    edit(id, [](voice::Recording& r) { r.kind = voice::Kind::Muse, r.stage = voice::Stage::Saved, r.error.clear(); });
+}
+
 int64_t voicebox::audioBytes(int64_t id) { return std::max<int64_t>(0, sd::size(kFolder + "/" + std::to_string(id) + ".wav") - static_cast<int64_t>(voice::kWavHeader)); }
 size_t voicebox::readAudio(int64_t id, size_t offset, void* data, size_t size) {
     return sd::readAt(kFolder + "/" + std::to_string(id) + ".wav", voice::kWavHeader + offset, data, size);
@@ -424,7 +437,7 @@ size_t voicebox::readAudio(int64_t id, size_t offset, void* data, size_t size) {
 
 bool voicebox::anyWaiting() {
     std::lock_guard lock(s_mutex);
-    return std::any_of(s_list.list.begin(), s_list.list.end(), [](const voice::Recording& r) { return r.stage != voice::Stage::Saved && !r.failed && r.id != s_asking; });
+    return std::any_of(s_list.list.begin(), s_list.list.end(), [](const voice::Recording& r) { return r.stage != voice::Stage::Saved && !r.failed && !r.forMuse() && r.id != s_asking; });
 }
 
 int voicebox::send(const voice::Config& c, voice::Cloud& cloud, notes::Api& api, const std::function<bool()>& cancelled,

@@ -268,10 +268,14 @@ static void testMuse() {
 
     // The kept conversation.
     Chat chat, again;
-    for (int i = 0; i < 25; i++) chat.add().you = "q" + std::to_string(i);
+    for (int i = 0; i < 25; i++) {
+        auto& e = chat.add();
+        e.you = "q" + std::to_string(i);
+        if (i == 23) e.spoken = false, e.recording = 1798323240;
+    }
     CHECK(chat.list.size() == Chat::kMax && chat.list[0].id == 6 && chat.find(25) && !chat.find(5));
     chat.find(25)->muse = "Line\n\"two\" é", chat.find(25)->error = "why";
-    CHECK(Chat::unpack(chat.pack(), again) && again.list.size() == Chat::kMax && again.find(25)->muse == "Line\n\"two\" é" && again.find(25)->error == "why" && again.find(24)->you == "q23");
+    CHECK(Chat::unpack(chat.pack(), again) && again.list.size() == Chat::kMax && again.find(25)->muse == "Line\n\"two\" é" && again.find(25)->error == "why" && again.find(24)->you == "q23" && !again.find(24)->spoken && again.find(24)->recording == 1798323240 && !again.find(25)->recording);
     CHECK(!Chat::unpack("oops", again) && !Chat::unpack("{}", again) && Chat::unpack(R"({"chat":[{"id":3},{"id":2},{"id":"x"},7]})", again) && again.list.size() == 1);
 
     // WebSocket framing.
@@ -298,7 +302,7 @@ static const char* const kTodos =
 static Model sample() {
     Model m;
     m.version = "0.1.0";
-    m.time = "2:14 PM", m.day = "Saturday", m.date = "December 26", m.shortDate = "Saturday, Dec 26";
+    m.time = "2:14 PM", m.day = "Saturday", m.date = "December 26", m.shortDate = "Sat, Dec 26", m.climate = {true, 21.3f, 40.4f};
     m.wifi = Wifi::Connected, m.wifiName = "A very long home network name 24", m.address = "192.168.1.123";
     m.battery = 82, m.batteryMv = 4012;
     m.sdOk = m.clockOk = m.powerChipOk = true;
@@ -536,6 +540,73 @@ static void testApp() {
     CHECK(App().idleLimitMs(syncing) == 45 * 60 * 1000 && App().idleLimitMs(sample()) == 5 * 60 * 1000);
 }
 
+// Record anywhere, then choose Send to Muse.
+static void testSendToMuse() {
+    Model m = sample();
+    m.recordings = std::make_shared<voice::Recordings>();
+    m.muse.phase = MusePhase::Online;
+    const auto recorded = [&](int seconds) {
+        App a;
+        a.show(Screen::Books);
+        m.rec = {};
+        CHECK(a.onButton(hold(Button::Boot), m) == Action::StartRecording);
+        m.rec.phase = RecorderState::Done, m.rec.id = 9, m.rec.seconds = seconds;
+        a.tick(m);
+        m.rec = {RecorderState::Off, seconds, 0, ""};
+        for (int i = 0; i < 2; i++) a.onButton(tap(Button::Down), m);
+        return a;
+    };
+    const auto sends = [&](int seconds) {
+        App a = recorded(seconds);
+        const Action act = a.onButton(tap(Button::Middle), m);
+        if (act == Action::None) {
+            CHECK(a.screen() == Screen::Recorded);
+            return false;
+        }
+        CHECK(act == Action::KeepRecording && a.kind() == voice::Kind::Muse && a.recordingId() == 9 && a.screen() == Screen::Muse && a.withMuse());
+        a.onButton(hold(Button::Middle), m);
+        CHECK(a.screen() == Screen::Home && a.selected() == 2);
+        return true;
+    };
+    m.gemini = true;
+    CHECK(sends(5) && sends(19) && sends(20) && sends(300));
+    m.gemini = false;
+    CHECK(sends(19) && !sends(20));
+    m.gemini = true, m.wifiOn = false;
+    CHECK(!sends(5));
+    m.wifiOn = true, m.muse.waiting = true;
+    CHECK(!sends(5));
+    m.muse.waiting = false;
+    for (MusePhase p : {MusePhase::NoToken, MusePhase::NotPaired}) {
+        m.muse.phase = p;
+        CHECK(!sends(5));
+    }
+    m.muse.phase = MusePhase::Online;
+    // One on its way keeps the next one, and BOOT on the Muse screen, waiting. A failed one doesn't.
+    auto rs = std::make_shared<voice::Recordings>();
+    voice::Recording r;
+    r.id = 4, r.seconds = 50, r.kind = voice::Kind::Muse;
+    rs->list = {r};
+    m.recordings = rs;
+    CHECK(!sends(5));
+    App a;
+    a.show(Screen::Muse);
+    CHECK(a.onButton(hold(Button::Boot), m) == Action::None);
+    rs->list[0].failed = true;
+    CHECK(sends(5) && a.onButton(hold(Button::Boot), m) == Action::StartTalking);
+    App d = recorded(5);
+    d.onButton(tap(Button::Down), m);
+    CHECK(d.onButton(tap(Button::Middle), m) == Action::DeleteRecording && d.screen() == Screen::Books);
+}
+
+static void testClimate() {
+    // The checksum example of the sensor's maker: BE EF gives 92.
+    const uint8_t good[] = {0xBE, 0xEF, 0x92, 0xBE, 0xEF, 0x92}, bad[] = {0xBE, 0xEF, 0x92, 0xBE, 0xEE, 0x92};
+    const Climate c = readShtc3(good);
+    CHECK(c.ok && c.celsius > 84.01f && c.celsius < 84.03f && c.humidity > 74.5f && c.humidity < 74.6f);
+    CHECK(!readShtc3(bad).ok);
+}
+
 static void testMuseScreen() {
     Model m = sample();
     App a;
@@ -666,7 +737,28 @@ static void pictures(const std::string& dir) {
     save(dir, "31-recording", a, m);
     m.rec.phase = RecorderState::Done;
     a.tick(m);
+    m.muse.phase = MusePhase::Online;
     save(dir, "32-recorded", a, m);
+    for (int i = 0; i < 2; i++) a.onButton(tap(Button::Down), m);
+    save(dir, "55-recorded-muse", a, m);
+    m.rec.seconds = 8, m.wifiOn = false;
+    save(dir, "56-recorded-no-wifi", a, m);
+    m.wifiOn = true;
+    {
+        Model q = m;
+        auto rs = std::make_shared<voice::Recordings>(*m.recordings);
+        rs->list[0].kind = voice::Kind::Muse, rs->list[0].seconds = 48;
+        q.recordings = rs, q.rec = {};
+        App u;
+        u.show(Screen::Muse);
+        save(dir, "57-muse-writing-down", u, q);
+        rs->list[1].kind = voice::Kind::Muse, rs->list[1].title = "Weekend trip ideas", rs->list[1].text = "What could we do in Portland for two days in January?";
+        u.show(Screen::Recordings);
+        save(dir, "58-recordings-muse", u, q);
+        u.onButton(tap(Button::Down), q);
+        u.onButton(tap(Button::Middle), q);
+        save(dir, "59-one-recording-muse", u, q);
+    }
     a.show(Screen::Recordings);
     m.transcribing = m.recordings->list[0].id;
     save(dir, "33-recordings", a, m);
@@ -827,6 +919,8 @@ int main(int argc, char** argv) {
         testRefresh();
         testApp();
         testQuickActions();
+        testSendToMuse();
+        testClimate();
         testMuse();
         testMuseScreen();
         testNotes();

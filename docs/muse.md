@@ -11,6 +11,16 @@ clear this chat, pair again.
 3. Muse, Connect to Muse. In the phone app add a device and choose `MuseGadget-XXXXXX` as shown on
    the screen. Press the middle button when inkpad asks.
 
+## Send to Muse
+
+After recording anywhere else, "Send to Muse" is a third choice beside Note and Todo (since 0.8.0).
+
+- Under 20 seconds the recording itself is sent, as on the Muse screen. From 20 seconds on Gemini writes it down first, and Muse gets the text.
+- The recording stays in Recordings for 30 days, so "Try again" can send it once more. Only what was said is sent, never the open note or book.
+- One question at a time: the choice says why it can't be used now (Wi-Fi off, Muse busy, not connected, no Gemini key).
+- The chat shows the first 280 letters of a long question; Recordings has all of it.
+- In the code: `voice::Kind::Muse`. The sync task has it written down, and the work task (`toMuse()` in `main/work.cpp`) hands it to the chat.
+
 ## How it behaves
 
 - The recording goes straight to Muse, which writes down what was said. Gemini is not involved. The WAV file (`/inkpad/muse.wav`) is deleted
