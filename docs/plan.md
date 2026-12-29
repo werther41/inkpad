@@ -58,7 +58,8 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
    its readings to the USB log. Readings are kept through standby.
    0.8.2, takes off the warmth inkpad gives its own sensor ([climate.md](climate.md)): installed 2026-12-29 14:02; starts and syncs.
    Open: comparing it with a thermometer on battery.
-   0.9.0, adding books over Wi-Fi: built and tested on the Mac 2026-12-29, not installed yet.)
+   0.9.0, adding books over Wi-Fi: installed 2026-12-29 14:14; starts and syncs.
+   Open: adding a real book from a phone and a Mac.)
 
 Step 1 passes after 3 hours of repeated screen, SD card, Wi-Fi and sleep tests with no crashes
 and no steady memory loss (shortened from 24 hours on 2026-12-26: ChronInkle's trouble was screens

@@ -1,6 +1,6 @@
 # inkpad: next versions
 
-From a few days of everyday use of 0.6.3 (87% battery left) and an interview on 2026-12-29. 0.7.0 was installed on 2026-12-29 and works; 0.8.0 was installed the same day; 0.9.0 is built and tested on the Mac, not installed yet.
+From a few days of everyday use of 0.6.3 (87% battery left) and an interview on 2026-12-29. 0.7.0 was installed on 2026-12-29 and works; 0.8.0 was installed the same day; 0.9.0 was installed the same day too; uploading to the device is not proven yet.
 "Agreed" was chosen or asked for by the user; "proposed" is a detail filled in, open to change.
 
 ## 0.7.0: getting around
