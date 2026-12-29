@@ -22,9 +22,11 @@ inkpad had been in standby for up to 7 minutes, was woken at 1:38 PM, used for r
 
 ## With 0.8.2's correction, 2026-12-29, 2:22 to 2:43 PM
 
-Nothing to compare with that time. On battery it showed 21.6 °C on waking, 22.7 °C after 4 minutes and 21.8 °C after 15. Then, on USB, it fell to
-20.3 °C at 22 minutes, because the sensor cooled from 25.5 to 24.3 °C while the estimate kept rising. If the room didn't cool, it takes off too much
-after about 20 minutes.
+On battery it showed 21.6 °C on waking, 22.7 °C after 4 minutes and 21.8 °C after 15. Then, on USB, it fell to
+20.3 °C at 22 minutes, because the sensor cooled from 25.5 to 24.3 °C while the estimate kept rising. That was the room: the
+heater was off, and the user reported 16 °C at about 2:45 PM, when inkpad showed 19.9 °C (sensor 24.0 °C). So it does not take off too much; it read
+about 4 °C too high. Charging and a case that cools more slowly than the air can both do that, and a changing room can't tell them apart.
+Compare again on battery, once the room has been steady for half an hour.
 
 ## Not covered
 
