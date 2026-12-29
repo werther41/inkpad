@@ -2,7 +2,7 @@
 #include <cstdint>
 
 enum class Button : uint8_t { Up, Down, Middle, Boot, Power, Count };
-enum class Press : uint8_t { Tap, Hold, Release };  // Release only follows a Hold
+enum class Press : uint8_t { Tap, Hold, Release, Repeat };  // Release only follows a Hold. Repeat: Up or Down held down
 
 struct ButtonEvent {
     Button button;
@@ -17,6 +17,7 @@ public:
     // Returns true when `out` holds a new event.
     bool update(bool down, uint32_t nowMs, ButtonEvent* out);
     bool isDown() const { return stable_; }
+    void setHold(uint32_t ms) { holdMs_ = ms; }
 
 private:
     Button button_;

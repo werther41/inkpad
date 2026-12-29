@@ -11,8 +11,8 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
 |---|---|
 | Base | C++ on ESP-IDF 6.0.3 (required by the Muse SDK). Portrait, English with accented letters. App logic is separate from hardware and tested on the Mac. |
 | Font | Atkinson Hyperlegible Next (SIL OFL), converted to 1-bit bitmaps. Default reading size: Medium (30 px), chosen on the device. |
-| Home | Next three todos, then Todos, Notes, Recordings, Books, Muse, Setup. |
-| Notes | Read-only copies of chosen folders on the SD card. Recent four first, then folders. No images at first. Pages, not scrolling. Checkboxes in ordinary notes cannot be ticked. |
+| Home | Todos with the next three below it, then Notes, Muse, Books, Recordings, Setup (order since 0.7.0). |
+| Notes | Read-only copies of chosen folders on the SD card. Recent three first, then folders. No images at first. Pages, not scrolling. Checkboxes in ordinary notes cannot be ticked. |
 | Todos | One todo file; its path is a setting. File order, headings kept, done items hidden after the next sync. New items go at the end. |
 | Voice | Hold BOOT, up to 5 minutes. Audio is saved first, then Note / Todo / Discard. No choice in 30 seconds means Note. Gemini tidies speech without summarizing, titles notes, and splits separate todos. |
 | Recordings | Notes go to `Inbox`. Audio is deleted 30 days later, never before it is transcribed and uploaded. Waiting items are sent when awake with Wi-Fi. |
@@ -29,11 +29,12 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
 
 | Button | Action |
 |---|---|
-| Up / Down | Move, or turn the page |
+| Up / Down | Move, or turn the page. Lists go round; held down, it stops at the end |
 | Middle press / hold | Select / back |
-| BOOT hold | Record (on the Muse screen: talk to Muse) |
+| BOOT hold | Record (on the Muse screen: talk to Muse). 0.3 s, but 0.6 s while reading a book |
+| BOOT press | In a book: next page |
 | PWR press | Sleep or wake |
-| PWR hold 1 s | Power-off menu |
+| PWR hold 1 s | Quick actions: Home, Sync now, Ask Muse, Power off |
 | PWR hold 6 s | Forced power off by the power chip |
 | PWR hold while off | Power on |
 
@@ -50,6 +51,7 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
    0.6.2 passed the hour-long screen test: 5,000 presses, slowest 2.9 s, stuck 0, 71 syncs, no errors.
    After a pause the Muse app has to be opened to wake Muse; 0.6.2 then connects by itself (seen 2026-12-26 20:01:24).
    0.6.3 installed 2026-12-26 21:09: quieter microphone, asks Muse's service to wake it. Open: level of a new recording, the service's answer.)
+7. Everyday use: see [next.md](next.md). (0.7.0, getting around: built and tested on the Mac 2026-12-29, not installed yet.)
 
 Step 1 passes after 3 hours of repeated screen, SD card, Wi-Fi and sleep tests with no crashes
 and no steady memory loss (shortened from 24 hours on 2026-12-26: ChronInkle's trouble was screens

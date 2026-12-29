@@ -100,7 +100,7 @@ struct Model {
 
 enum class Screen : uint8_t {
     Home, Todos, Notes, Folder, Note, Recordings, OneRecording, Books, Reading, BookMenu, Contents, Muse, MuseMenu, Setup, Tools, Soak, NavTest, Check, TextSizes,  // those up to here can be returned to
-    Recording, Recorded, PowerMenu, Standby, PoweredOff, BatteryEmpty
+    Recording, Recorded, PowerMenu /* Quick actions */, Standby, PoweredOff, BatteryEmpty
 };
 const char* screenName(Screen s);
 int shownSeconds(int recorded);  // what the recording screen counts: every second at first, later every 5
@@ -154,6 +154,7 @@ public:
     Place place() const;
     void restore(const Place& p);                // after waking; ignores nonsense
     uint32_t idleLimitMs(const Model& m) const;  // 0 = stay awake
+    uint32_t bootHoldMs() const { return screen_ == Screen::Reading ? 600 : 300; }  // longer where a press turns the page
 
 private:
     Screen screen_ = Screen::Home, before_ = Screen::Home, from_ = Screen::Notes, recFrom_ = Screen::Home, sizeFrom_ = Screen::Setup;
@@ -166,7 +167,7 @@ private:
     BookRequest want_ = {};
     bool asking_ = false, moved_ = false;
     voice::Kind kind_ = voice::Kind::Note;
-    bool sure_ = false;  // pressed Delete once
+    bool sure_ = false;  // pressed Delete or Power off once
     std::string folder_, tick_, message_;
     std::string todoKey_;             // the selected todo, which can move when the file changes
     std::vector<std::string> kept_;   // ticked during this visit, so still shown
@@ -183,7 +184,10 @@ private:
     void drawRecorded(Canvas& c, const Model& m) const;
     void drawRecordings(Canvas& c, const Model& m) const;
     void drawOneRecording(Canvas& c, const Model& m) const;
-    void move(int step, const Model& m);
+    void move(int step, bool round, const Model& m);
+    Action page(int step, bool round, const Model& m);  // Up and Down
+    Action jumpTo(Screen to, const Model& m);
+    void closeQuick();
     struct Here {
         const BookPart* part;  // null if not opened yet
         uint32_t offset;

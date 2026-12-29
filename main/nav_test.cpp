@@ -30,7 +30,8 @@ void task(void*) {
             work::syncNow();
         }
         const uint32_t r = esp_random() % 100;
-        const ButtonEvent e = r < 30 ? ButtonEvent{Button::Down, Press::Tap} : r < 50 ? ButtonEvent{Button::Up, Press::Tap}
+        const ButtonEvent e = r < 26 ? ButtonEvent{Button::Down, Press::Tap} : r < 44 ? ButtonEvent{Button::Up, Press::Tap}
+                            : r < 47 ? ButtonEvent{Button::Boot, Press::Tap} : r < 50 ? ButtonEvent{Button::Power, Press::Hold}
                             : r < 82 ? ButtonEvent{Button::Middle, Press::Tap} : ButtonEvent{Button::Middle, Press::Hold};
         xSemaphoreTake(s_answered, 0);
         const int64_t start = esp_timer_get_time();

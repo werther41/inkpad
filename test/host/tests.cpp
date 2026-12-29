@@ -48,7 +48,10 @@ static void testButtons() {
     ButtonTracker up(Button::Up, 0, true);
     play(up, now, false, 100);
     CHECK(play(up, now, true, 100).size() == 1);    // at once, not on release
-    CHECK(play(up, now, true, 1200).size() == 3);   // then repeats
+    {
+        const auto more = play(up, now, true, 1200);  // then repeats
+        CHECK(more.size() == 3 && more[0].press == Press::Repeat);
+    }
     CHECK(play(up, now, false, 100).empty());
 }
 
@@ -335,29 +338,110 @@ static Model sample() {
 
 static ButtonEvent tap(Button b) { return {b, Press::Tap}; }
 static ButtonEvent hold(Button b) { return {b, Press::Hold}; }
+static void toEnd(App& a, const Model& m) {  // holding Down stops at the last one
+    for (int i = 0; i < 20; i++) a.onButton({Button::Down, Press::Repeat}, m);
+}
+
+// Hold PWR on any screen.
+static void testQuickActions() {
+    const auto pick = [](App& a, const Model& m, int row) {
+        CHECK(a.onButton(hold(Button::Power), m) == Action::None && a.screen() == Screen::PowerMenu && a.selected() == 0);
+        for (int i = 0; i < row; i++) a.onButton(tap(Button::Down), m);
+        return a.onButton(tap(Button::Middle), m);
+    };
+    Model m = sample();
+    m.muse.phase = MusePhase::Online;
+    // From every screen that can be returned to.
+    for (int s = 0; s <= static_cast<int>(Screen::TextSizes); s++) {
+        const Screen from = static_cast<Screen>(s);
+        const Action left = from == Screen::TextSizes ? Action::SaveTextSize : Action::None;
+        App a;
+        a.show(from);
+        const int sel = a.selected();
+        const App a0 = a;
+        App b = a, c = a, d = a, e = a;
+        CHECK(pick(a, m, 0) == left && a.screen() == Screen::Home);
+        CHECK(pick(b, m, 1) == Action::SyncNow && b.screen() == from && b.selected() == sel);
+        CHECK(pick(c, m, 2) == left && c.screen() == Screen::Muse && c.withMuse());
+        c.onButton(hold(Button::Middle), m);
+        CHECK(c.screen() == Screen::Home && c.selected() == 2);  // on Muse
+        CHECK(pick(d, m, 3) == Action::None && d.screen() == Screen::PowerMenu);
+        App off = d;
+        CHECK(off.onButton(tap(Button::Middle), m) == Action::PowerOff);
+        d.onButton(tap(Button::Down), m);  // round to Home, which forgets the first press
+        CHECK(d.selected() == 0);
+        d.onButton(tap(Button::Up), m);
+        CHECK(d.selected() == 3 && d.onButton(tap(Button::Middle), m) == Action::None);
+        CHECK(d.onButton(hold(Button::Middle), m) == Action::None && d.screen() == from && d.selected() == sel);
+        CHECK(pick(d, m, 3) == Action::None);  // asks again
+        e.onButton(hold(Button::Power), m);
+        CHECK(e.place().screen == a0.place().screen && e.onButton(tap(Button::Power), m) == Action::Sleep);
+    }
+    // Leaving by the side door still finishes what was going on.
+    App r;
+    r.onButton(hold(Button::Boot), m);
+    m.rec.phase = RecorderState::Done, m.rec.id = 5;
+    r.tick(m);
+    App r2 = r;
+    CHECK(r.screen() == Screen::Recorded && pick(r, m, 0) == Action::KeepRecording && r.kind() == voice::Kind::Note && r.recordingId() == 5 && r.screen() == Screen::Home);
+    CHECK(pick(r2, m, 1) == Action::SyncNow && r2.screen() == Screen::Recorded);
+    m.rec = {};
+    App p;
+    p.show(Screen::Recordings);
+    p.onButton(tap(Button::Middle), m);
+    m.playing = p.recordingId();
+    CHECK(pick(p, m, 0) == Action::StopPlaying && p.screen() == Screen::Home);
+    m.playing = 0;
+    App s;
+    s.show(Screen::Setup);
+    m.portal = Portal::Open;
+    CHECK(pick(s, m, 1) == Action::None && s.screen() == Screen::PowerMenu);  // the setup page has the radio
+    s.onButton(hold(Button::Middle), m);
+    CHECK(pick(s, m, 0) == Action::StopPortal && s.screen() == Screen::Home);
+    m.portal = Portal::Off;
+    m.muse.phase = MusePhase::Pairing;
+    App u;
+    u.show(Screen::Muse);
+    App u2 = u;
+    CHECK(pick(u, m, 0) == Action::MuseCancel && u.screen() == Screen::Home);
+    CHECK(pick(u2, m, 2) == Action::None && u2.screen() == Screen::Muse);
+    // What can't be done now does nothing.
+    m = sample();
+    m.wifiOn = false;
+    App w;
+    CHECK(pick(w, m, 1) == Action::None && w.screen() == Screen::PowerMenu);
+    m = sample();
+    soakStart(m.soak, 0);
+    for (int row = 0; row < 3; row++) {
+        App k;
+        k.show(Screen::Soak);
+        CHECK(pick(k, m, row) == Action::None && k.screen() == Screen::PowerMenu);
+    }
+}
 
 static void testApp() {
     Model m = sample();
     App a;
-    CHECK(a.onButton(tap(Button::Up), m) == Action::None && a.selected() == 0);
-    for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
+    CHECK(a.onButton(tap(Button::Up), m) == Action::None && a.selected() == 5);  // round to the last one
+    a.onButton(tap(Button::Down), m);
+    CHECK(a.selected() == 0);
+    a.onButton({Button::Up, Press::Repeat}, m);
+    CHECK(a.selected() == 0);
+    toEnd(a, m);
     CHECK(a.selected() == 5 && a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Setup);
     CHECK(a.onButton(tap(Button::Middle), m) == Action::SyncNow);
-    for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
+    toEnd(a, m);
     a.onButton(tap(Button::Middle), m);
     CHECK(a.screen() == Screen::Tools);
-    for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
+    toEnd(a, m);
     CHECK(a.onButton(tap(Button::Middle), m) == Action::RefreshCheck && a.screen() == Screen::Check);
     CHECK(a.onButton(tap(Button::Power), m) == Action::None);  // only counted here
     a.onButton(hold(Button::Middle), m);
     CHECK(a.screen() == Screen::Tools && a.selected() == 2);
     CHECK(a.onButton(tap(Button::Power), m) == Action::Sleep);
     a.onButton(hold(Button::Power), m);
-    CHECK(a.screen() == Screen::PowerMenu && a.selected() == 0);  // Cancel is the default
-    CHECK(a.onButton(tap(Button::Middle), m) == Action::None && a.screen() == Screen::Tools && a.selected() == 2);
-    a.onButton(hold(Button::Power), m);
-    a.onButton(tap(Button::Down), m);
-    CHECK(a.onButton(tap(Button::Middle), m) == Action::PowerOff);
+    CHECK(a.screen() == Screen::PowerMenu && a.selected() == 0);
+    CHECK(a.onButton(hold(Button::Middle), m) == Action::None && a.screen() == Screen::Tools && a.selected() == 2);
 
     App t;  // text size: saved when leaving
     t.show(Screen::Setup);
@@ -403,7 +487,7 @@ static void testApp() {
     // Deleting audio that isn't transcribed takes two presses.
     v.show(Screen::Recordings);
     v.onButton(tap(Button::Middle), m);
-    for (int i = 0; i < 9; i++) v.onButton(tap(Button::Down), m);
+    toEnd(v, m);
     CHECK(v.onButton(tap(Button::Middle), m) == Action::None && v.onButton(tap(Button::Middle), m) == Action::DeleteRecording && v.screen() == Screen::Recordings);
     m = sample();
 
@@ -518,7 +602,7 @@ static void testMuseScreen() {
     for (int i = 0; i < 2; i++) a.onButton(tap(Button::Down), m);
     CHECK(a.onButton(tap(Button::Middle), m) == Action::None && a.onButton(tap(Button::Middle), m) == Action::MuseClear && a.screen() == Screen::Muse);
     a.onButton(tap(Button::Middle), m);
-    for (int i = 0; i < 9; i++) a.onButton(tap(Button::Down), m);
+    toEnd(a, m);
     CHECK(a.onButton(tap(Button::Middle), m) == Action::MusePair && a.screen() == Screen::Muse);
     CHECK(a.onButton(hold(Button::Middle), m) == Action::None && a.screen() == Screen::Home && !a.withMuse());
 }
@@ -554,7 +638,7 @@ static void pictures(const std::string& dir) {
     m = sample();
     a.show(Screen::Notes);
     save(dir, "23-notes", a, m);
-    for (int i = 0; i < 6; i++) a.onButton(tap(Button::Down), m);
+    for (int i = 0; i < 5; i++) a.onButton(tap(Button::Down), m);
     a.onButton(tap(Button::Middle), m);
     save(dir, "24-folder", a, m);
     a.onButton(tap(Button::Middle), m);
@@ -606,7 +690,8 @@ static void pictures(const std::string& dir) {
     m.soak.lowestStack = 3120, m.soak.worstLeak = 212;
     save(dir, "3-test-running", a, m);
     a.onButton(hold(Button::Power), m);
-    save(dir, "9-power-menu", a, m);
+    a.onButton(tap(Button::Up), m);
+    save(dir, "9-quick-actions-test", a, m);
     m.soak = SoakRecord{};
     m.usb = false;
     App k;
@@ -697,6 +782,13 @@ static void pictures(const std::string& dir) {
     save(dir, "40-books", b, m);
     App home;
     save(dir, "1-home", home, m);
+    home.onButton(tap(Button::Down), m);
+    save(dir, "52-home-notes", home, m);
+    home.onButton(hold(Button::Power), m);
+    save(dir, "53-quick-actions", home, m);
+    home.onButton(tap(Button::Up), m);
+    home.onButton(tap(Button::Middle), m);
+    save(dir, "54-quick-power-off", home, m);
     Reader reader([](const std::string&) { return memorySource(sampleEpub()); });
     const auto follow = [&](Action act) {
         for (; act == Action::OpenBook; act = b.tick(m)) m.reading = reader.open(b.bookRequest(), "a.epub", m.textSize);
@@ -734,6 +826,7 @@ int main(int argc, char** argv) {
         testSoak();
         testRefresh();
         testApp();
+        testQuickActions();
         testMuse();
         testMuseScreen();
         testNotes();

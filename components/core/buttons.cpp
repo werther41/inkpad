@@ -35,7 +35,7 @@ bool ButtonTracker::update(bool down, uint32_t now, ButtonEvent* out) {
     if (repeats_) {
         if (!reached(now, nextRepeat_)) return false;
         nextRepeat_ = now + kRepeatMs;
-        *out = {button_, Press::Tap};
+        *out = {button_, Press::Repeat};
         return true;
     }
     if (!held_ && now - downSince_ >= holdMs_) {

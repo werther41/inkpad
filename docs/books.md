@@ -1,7 +1,9 @@
 # Books (step 5)
 
 Copy EPUB or Markdown files into `books` on the SD card; folders in it work too, up to 3 deep. inkpad makes that folder itself.
-Power inkpad off before taking the card out (hold PWR, Power off).
+Power inkpad off before taking the card out (hold PWR, Power off, press twice).
+
+The wheel turns pages both ways, and a short BOOT press goes to the next page. Hold BOOT 0.6 s to record.
 
 ## Reading
 Up/Down turn the page. Press the middle button for Contents, Text size and Close book; hold it to go back to the list.

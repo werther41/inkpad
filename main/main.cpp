@@ -1,4 +1,5 @@
 // inkpad: starts everything, then runs the screen and buttons from one task.
+#include <atomic>
 #include <cstring>
 #include <ctime>
 #include <sys/time.h>
@@ -29,6 +30,7 @@ struct Message {
     ButtonEvent button;
 };
 QueueHandle_t s_queue;
+std::atomic<uint32_t> s_bootHold{300};
 
 // Survive deep sleep, not power off.
 RTC_DATA_ATTR uint32_t s_resumeMagic;
@@ -66,6 +68,7 @@ void buttonTask(void*) {
     TickType_t wake = xTaskGetTickCount();
     while (true) {
         for (auto& b : buttons) {
+            if (b.pin == pins::kBoot && !b.tracker.isDown()) b.tracker.setHold(s_bootHold);
             Message m = {Msg::Button, {}};
             if (b.tracker.update(gpio_get_level(b.pin) == b.pressed, static_cast<uint32_t>(nowMs()), &m.button)) xQueueSend(s_queue, &m, 0);
         }
@@ -218,7 +221,10 @@ void act(Action a) {
         case Action::TickTodo:
             if (!work::toggleTodo(s_app.todoLine())) s_app.say("Your todo file has changed, or already has the same todo with the other mark. Try again after a sync.");
             break;
-        case Action::SyncNow: work::syncNow(); break;
+        case Action::SyncNow:
+            if (net::state() == Wifi::Failed) work::connect();  // don't wait for the next try; the sync follows once connected
+            work::syncNow();
+            break;
         case Action::SaveTextSize:
             s_model.textSize = s_app.textSize();
             work::saveTextSize(s_model.textSize);
@@ -281,6 +287,7 @@ void uiTask(void*) {
         esp_task_wdt_reset();
         readOthers();
         act(s_app.tick(s_model));
+        s_bootHold = s_app.bootHoldMs();
         musechat::screenOpen(s_app.withMuse() && !navtest::snapshot().running && !soak::snapshot().running && !portal::isOpen());
         if (nowMs() - lastPower > kPowerReadMs) {
             lastPower = nowMs();

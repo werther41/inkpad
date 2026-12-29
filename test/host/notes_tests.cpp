@@ -477,12 +477,14 @@ static void testRandomButtons(int seed) {
         if (ticked1 == Action::KeepRecording) CHECK(was == Screen::Recorded && a.kind() == voice::Kind::Note && a.recordingId() == 1000);
         m.todos = rng() % 200 ? std::make_shared<std::vector<Todo>>(parseTodos(todo.shown())) : nullptr;
         if (a.screen() == Screen::Home && rng() % 60 == 0) a.show(Screen::Tools);  // random presses seldom get that far down
-        const ButtonEvent e = {static_cast<Button>(rng() % 5), rng() % 4 ? Press::Tap : Press::Hold};
+        ButtonEvent e = {static_cast<Button>(rng() % 5), rng() % 4 ? Press::Tap : Press::Hold};
+        if ((e.button == Button::Up || e.button == Button::Down) && e.press == Press::Hold) e.press = Press::Repeat;
         const Screen was2 = a.screen();
         const Action act = a.onButton(e, m);
         follow(act);
         if (act == Action::StartRecording || act == Action::StartTalking) {
-            CHECK((act == Action::StartTalking) == (was2 == Screen::Muse));
+            if (was2 != Screen::Recording) CHECK((act == Action::StartTalking) == (was2 == Screen::Muse));  // there it tries the same again
+            if (act == Action::StartTalking) CHECK(m.muse.paired() && !m.muse.waiting && m.wifiOn);
             CHECK(!m.rec.busy());
             m.rec.phase = RecorderState::Starting;
         }

@@ -307,7 +307,7 @@ void readThrough(const std::string& path, const std::string& data, int size, boo
             got += std::string(p.line(l)) + " ";
         }
         CHECK(last || p.lines.empty());
-        const Action act = follow(a.onButton({Button::Down, Press::Tap}, m));
+        const Action act = follow(a.onButton({places.size() % 2 ? Button::Down : Button::Boot, Press::Tap}, m));  // both turn the page
         CHECK(act == Action::None || act == Action::BookMoved);
         a.tick(m);
     }

@@ -12,10 +12,11 @@ struct HomeRow {
     const char* name;
     Screen screen;
 };
-constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Recordings", Screen::Recordings}, {"Books", Screen::Books}, {"Muse", Screen::Muse}, {"Setup", Screen::Setup}};
+constexpr HomeRow kHome[] = {{"Todos", Screen::Todos}, {"Notes", Screen::Notes}, {"Muse", Screen::Muse}, {"Books", Screen::Books}, {"Recordings", Screen::Recordings}, {"Setup", Screen::Setup}};
 constexpr HomeRow kTools[] = {{"Stability test", Screen::Soak}, {"Screen test", Screen::NavTest}, {"Device check", Screen::Check}};
-constexpr int kHomeRows = 6, kToolRows = 3, kSetupRows = 6, kRecent = 4, kBookRows = 4, kMuseRows = 4;
+constexpr int kHomeRows = 6, kToolRows = 3, kSetupRows = 6, kRecent = 3, kBookRows = 4, kMuseRows = 4, kQuickRows = 4, kHomeMuse = 2;
 constexpr int64_t kChooseMs = 30 * 1000;
+enum QuickRow { GoHomeRow, SyncRow, AskMuseRow, PowerOffRow };
 enum Row { OpenNoteRow, PlayRow, KindRow, TryRow, DeleteRow };
 
 std::string num(long v) { return std::to_string(v); }
@@ -206,26 +207,27 @@ std::string lastBook(const Model& m) {
 void drawHome(Canvas& c, const Model& m, int sel) {
     c.text(M, 86, m.shortDate.empty() ? "inkpad" : m.shortDate, m.shortDate.empty() ? fonts::b42 : fonts::b34);
     int open = 0;
-    int y = 178;
+    int y = 212;
     if (m.todos)
         for (const auto& t : *m.todos) {
             if (t.done) continue;
             if (open++ >= 3) continue;
-            checkbox(c, M, y, 28, false);
-            c.text(M + 42, y, ellipsize(t.text, fonts::r30, kWidth - 2 * M - 42), fonts::r30);
+            checkbox(c, M + 4, y, 28, false);
+            c.text(M + 46, y, ellipsize(t.text, fonts::r30, kWidth - 2 * M - 50), fonts::r30);
             y += 46;
         }
-    if (open) c.text(M, 134, "Next up", fonts::b24);
-    else if (m.sync.state == Sync::NotSetUp || !m.todos || !m.library) drawEmpty(c, 146, m, "");
-    else c.text(M, 178, "No open todos", fonts::r30);
-    c.fill(M, 308, kWidth - 2 * M, 2);
-    y = 346;
+    if (!open) {
+        if (m.sync.state == Sync::NotSetUp || !m.todos || !m.library) drawEmpty(c, 208, m, "");
+        else c.text(M + 4, 212, "No open todos", fonts::r30);
+    }
+    c.fill(M, 336, kWidth - 2 * M, 2);
     const int total = m.library ? static_cast<int>(m.library->notes.size()) : 0;
     const std::string right[] = {open ? num(open) + " open" : "", total ? num(total) + (total == 1 ? " note" : " notes") : "",
+                                 m.muse.waiting ? "Waiting" : m.muse.unseen ? "New answer" : "", lastBook(m),
                                  m.recordings && m.recordings->waiting() ? num(m.recordings->waiting()) + " waiting" : "",
-                                 lastBook(m), m.muse.waiting ? "Waiting" : m.muse.unseen ? "New answer" : "",
                                  m.crashReports ? num(m.crashReports) + (m.crashReports == 1 ? " crash report" : " crash reports") : ""};
-    for (int i = 0; i < kHomeRows; i++, y += 62) menuRow(c, y, kHome[i].name, right[i], i == sel);
+    // The todos above belong to the first row.
+    for (int i = 0; i < kHomeRows; i++) menuRow(c, i ? 312 + 64 * i : 153, kHome[i].name, right[i], i == sel);
     if (!m.sync.notice.empty()) paragraph(c, 702, ellipsize(m.sync.notice, fonts::r24, 2 * (kWidth - 2 * M) - 80), fonts::r24, 29);
     hints(c, {"Up/Down: move", "Press: open"});
 }
@@ -293,7 +295,7 @@ void drawTools(Canvas& c, const Model& m, int sel) {
     int y = 160;
     const std::string right[] = {soakSummary(m.soak), m.nav.running ? "Running" : "", m.crashReports ? num(m.crashReports) + " crash reports" : ""};
     for (int i = 0; i < kToolRows; i++, y += 66) menuRow(c, y, kTools[i].name, right[i], i == sel);
-    c.text(M, 690, "Hold PWR for the power-off menu", fonts::r24);
+    c.text(M, 690, "Hold PWR for Quick actions", fonts::r24);
     c.text(M, 724, "Version " + m.version, fonts::r22);
     hints(c, {"Up/Down: move", "Press: open", "Hold: back"});
 }
@@ -454,14 +456,32 @@ void drawMuseMenu(Canvas& c, const Model& m, int sel, bool sure) {
     hints(c, {"Up/Down: move", "Press: select", "Hold: back"});
 }
 
-void drawPowerMenu(Canvas& c, const Model& m, int sel) {
-    title(c, "Power off?");
-    int y = paragraph(c, 146, "Use this for travel or storage. For everyday use, press PWR to sleep.");
-    if (m.soak.running) y = paragraph(c, y + 12, "This stops the stability test.", fonts::b26);
-    if (m.usb) y = paragraph(c, y + 12, "It may stay on until you unplug USB.", fonts::b26);
-    menuRow(c, y + 48, "Cancel", "", sel == 0);
-    menuRow(c, y + 118, "Power off", "", sel == 1);
-    hints(c, {"Up/Down: move", "Press: select"});
+// Why a quick action can't be used now, or null.
+const char* quickBlocked(const Model& m, int row) {
+    if (row == PowerOffRow) return nullptr;
+    if (m.soak.running) return "Test is running";
+    if (row != SyncRow) return nullptr;
+    if (m.portal == Portal::Open || m.portal == Portal::Opening) return "Setup page is open";
+    if (m.sync.state == Sync::NotSetUp || m.wifi == Wifi::NotSetUp) return "Not set up";
+    return m.wifiOn ? nullptr : "Wi-Fi is off";
+}
+
+void drawQuick(Canvas& c, const Model& m, int sel, bool sure) {
+    title(c, "Quick actions");
+    const char* const names[] = {"Home", "Sync now", "Ask Muse", sure && sel == PowerOffRow ? "Press again to power off" : "Power off"};
+    const std::string right[] = {"", m.sync.state == Sync::Running ? "Syncing" : m.sync.state == Sync::Failed ? "Not synced" : m.sync.last.empty() ? "" : "Synced " + m.sync.last,
+                                 m.muse.waiting ? "Waiting" : m.muse.unseen ? "New answer" : "", ""};
+    int y = 160;
+    for (int i = 0; i < kQuickRows; i++, y += 66) {
+        const char* why = quickBlocked(m, i);
+        menuRow(c, y, names[i], why ? why : right[i], i == sel);
+    }
+    if (sel == PowerOffRow) {
+        y = paragraph(c, y + 16, "Use this for travel or storage. For everyday use, press PWR to sleep.");
+        if (m.soak.running) y = paragraph(c, y + 12, "This stops the stability test.", fonts::b26);
+        if (m.usb) paragraph(c, y + 12, "It may stay on until you unplug USB.", fonts::b26);
+    }
+    hints(c, {"Up/Down: move", "Press: select", "Hold: close"});
 }
 
 void centered(Canvas& c, const char* top, const std::string& big, const std::string& below) {
@@ -488,7 +508,7 @@ void drawStandby(Canvas& c, const Model& m) {
 
 const char* screenName(Screen s) {
     static const char* const names[] = {"Home", "Todos", "Notes", "Folder", "Note", "Recordings", "Recording details", "Books", "Reading", "Book menu", "Contents", "Muse", "Muse menu", "Setup", "Tests", "Stability test", "Screen test",
-                                        "Device check", "Text size", "Recording", "Recording saved", "Power menu", "Standby", "Powered off", "Battery empty"};
+                                        "Device check", "Text size", "Recording", "Recording saved", "Quick actions", "Standby", "Powered off", "Battery empty"};
     return names[static_cast<int>(s)];
 }
 
@@ -1088,7 +1108,8 @@ Action App::record(const Model& m) {
     if (screen_ == Screen::Check || screen_ == Screen::PowerMenu || screen_ == Screen::MuseMenu || m.muse.pairing() || m.soak.running || m.nav.running ||
         m.portal == Portal::Open || m.portal == Portal::Opening || m.rec.busy())
         return Action::None;
-    if (screen_ == Screen::Muse && (!m.muse.paired() || m.muse.waiting || !m.wifiOn)) return Action::None;
+    const bool talk = screen_ == Screen::Muse || (screen_ == Screen::Recording && recFrom_ == Screen::Muse);  // or trying again after a failure
+    if (talk && (!m.muse.paired() || m.muse.waiting || !m.wifiOn)) return Action::None;
     if (screen_ != Screen::Recording && screen_ != Screen::Recorded) recFrom_ = screen_, recFromSel_ = sel_;
     show(Screen::Recording);
     return recFrom_ == Screen::Muse ? Action::StartTalking : Action::StartRecording;
@@ -1098,6 +1119,28 @@ Action App::keep(voice::Kind k) {
     kind_ = k;
     leaveRecorder();
     return Action::KeepRecording;
+}
+
+// From Quick actions, straight to another screen. Whatever going back step by step would have done is done here too.
+Action App::jumpTo(Screen to, const Model& m) {
+    const Screen was = before_;
+    recSel_ = setupSel_ = 0;
+    if (to == Screen::Muse) homeSel_ = kHomeMuse, talk_ = 0, talkPage_ = 0;
+    show(to);
+    switch (was) {
+        case Screen::Recorded: kind_ = voice::Kind::Note; return Action::KeepRecording;
+        case Screen::TextSizes: return Action::SaveTextSize;
+        case Screen::OneRecording: return m.playing ? Action::StopPlaying : Action::None;
+        case Screen::Setup: return m.portal == Portal::Open || m.portal == Portal::Opening ? Action::StopPortal : Action::None;
+        case Screen::Muse: return to != Screen::Muse && m.muse.pairing() && m.muse.phase != MusePhase::Stopping ? Action::MuseCancel : Action::None;
+        default: return Action::None;
+    }
+}
+
+void App::closeQuick() {
+    screen_ = before_;
+    sel_ = beforeSel_;
+    sure_ = false;
 }
 
 void App::leaveRecorder() {
@@ -1294,10 +1337,15 @@ Action App::select(const Model& m) {
                 return pair ? Action::MusePair : m.muse.failed ? Action::MuseRetry : Action::None;
             }
         case Screen::PowerMenu:
-            if (sel_ == 1) return Action::PowerOff;
-            screen_ = before_;
-            sel_ = beforeSel_;
-            return Action::None;
+            if (sel_ == PowerOffRow) {
+                if (sure_) return Action::PowerOff;
+                sure_ = true;
+                return Action::None;
+            }
+            if (quickBlocked(m, sel_)) return Action::None;
+            if (sel_ != SyncRow) return jumpTo(sel_ == GoHomeRow ? Screen::Home : Screen::Muse, m);
+            closeQuick();
+            return Action::SyncNow;
         default: return Action::None;
     }
 }
@@ -1331,10 +1379,7 @@ Action App::back(const Model& m) {
         case Screen::Muse:
             if (m.muse.pairing()) return m.muse.phase == MusePhase::Stopping ? Action::None : Action::MuseCancel;
             break;
-        case Screen::PowerMenu:
-            screen_ = before_;
-            sel_ = beforeSel_;
-            return Action::None;
+        case Screen::PowerMenu: closeQuick(); return Action::None;
         case Screen::Home: return Action::None;
         default: break;
     }
@@ -1342,12 +1387,20 @@ Action App::back(const Model& m) {
     return Action::None;
 }
 
-void App::move(int step, const Model& m) {
-    const auto within = [&](int count) { sel_ = std::clamp(sel_ + step, 0, std::max(0, count - 1)); };
+// Lists go round: past the last comes the first. A button that is held down stops at the end, so it can't overshoot.
+void App::move(int step, bool round, const Model& m) {
+    const auto next = [&](int at, int count) {
+        const int last = std::max(0, count - 1), to = std::clamp(at, 0, last) + step;
+        return to < 0 ? (round ? last : 0) : to > last ? (round ? 0 : last) : to;
+    };
+    const auto within = [&](int count) { sel_ = next(sel_, count); };
     switch (screen_) {
         case Screen::Home: within(kHomeRows); homeSel_ = sel_; break;
         case Screen::Tools: within(kToolRows); toolsSel_ = sel_; break;
-        case Screen::PowerMenu: within(2); break;
+        case Screen::PowerMenu:
+            sure_ = false;
+            within(kQuickRows);
+            break;
         case Screen::Recorded: within(3); break;
         case Screen::BookMenu: within(kBookRows); break;
         case Screen::Contents:
@@ -1386,7 +1439,7 @@ void App::move(int step, const Model& m) {
             sure_ = false;
             within(kMuseRows);
             break;
-        case Screen::TextSizes: size_ = std::clamp(size_ + step, 0, kTextSizes - 1); break;
+        case Screen::TextSizes: size_ = next(size_, kTextSizes); break;
         case Screen::Todos: {
             const auto visible = visibleTodos(m);
             const int at = todoIndex(m, visible);
@@ -1414,6 +1467,15 @@ void App::move(int step, const Model& m) {
     }
 }
 
+Action App::page(int step, bool round, const Model& m) {
+    if (const Here h = here(m); screen_ == Screen::Reading && h.part && !asking_) {  // on to the next part of the book, or back
+        const int page = h.part->pageAt(h.offset) + step, next = section_ + step;
+        if ((page < 0 || page >= h.part->count()) && next >= 0 && next < static_cast<int>(m.reading.book->sections.size())) return ask(next, step > 0 ? 0 : kEnd);
+    }
+    move(step, round, m);
+    return Action::None;
+}
+
 Action App::onButton(const ButtonEvent& e, const Model& m) {
     if (screen_ == Screen::Check) {
         if (e.press != Press::Release) presses_[static_cast<int>(e.button)]++;
@@ -1424,27 +1486,22 @@ Action App::onButton(const ButtonEvent& e, const Model& m) {
     adopt(m);
     if (screen_ == Screen::Recording && m.rec.busy()) return Action::None;  // letting go of BOOT ends it
     switch (e.button) {
-        case Button::Boot: return e.press == Press::Hold ? record(m) : Action::None;
+        case Button::Boot:
+            if (e.press == Press::Hold) return record(m);
+            return screen_ == Screen::Reading ? page(1, true, m) : Action::None;  // the other hand can turn pages too
         case Button::Power:
             if (e.press == Press::Hold && screen_ != Screen::PowerMenu) {
                 before_ = screen_;
                 beforeSel_ = sel_;
                 screen_ = Screen::PowerMenu;
                 sel_ = 0;
+                sure_ = false;
             }
             // On the check screen a press only counts, and the test runs its own sleeps.
             if (e.press == Press::Tap && screen_ != Screen::Check && !m.soak.running) return Action::Sleep;
             return Action::None;
         case Button::Up:
-        case Button::Down: {
-            const int step = e.button == Button::Down ? 1 : -1;
-            if (const Here h = here(m); screen_ == Screen::Reading && h.part && !asking_) {  // on to the next part of the book, or back
-                const int page = h.part->pageAt(h.offset) + step, next = section_ + step;
-                if ((page < 0 || page >= h.part->count()) && next >= 0 && next < static_cast<int>(m.reading.book->sections.size())) return ask(next, step > 0 ? 0 : kEnd);
-            }
-            move(step, m);
-            return Action::None;
-        }
+        case Button::Down: return page(e.button == Button::Down ? 1 : -1, e.press == Press::Tap, m);
         case Button::Middle: return e.press == Press::Tap ? select(m) : back(m);
         default: return Action::None;
     }
@@ -1490,7 +1547,7 @@ void App::render(Canvas& c, const Model& m) const {
         case Screen::MuseMenu: drawMuseMenu(c, m, sel_, sure_); break;
         case Screen::Setup: drawSetup(c, m, sel_); break;
         case Screen::Tools: drawTools(c, m, sel_); break;
-        case Screen::PowerMenu: drawPowerMenu(c, m, sel_); break;
+        case Screen::PowerMenu: drawQuick(c, m, sel_, sure_); break;
         default: break;
     }
 }
