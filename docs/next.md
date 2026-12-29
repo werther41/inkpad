@@ -1,6 +1,6 @@
 # inkpad: next versions
 
-From a few days of everyday use of 0.6.3 (87% battery left) and an interview on 2026-12-29. 0.7.0 is built and tested on the Mac, not installed yet; the rest is not built.
+From a few days of everyday use of 0.6.3 (87% battery left) and an interview on 2026-12-29. 0.7.0 was installed on 2026-12-29; the rest is not built.
 "Agreed" was chosen or asked for by the user; "proposed" is a detail filled in, open to change.
 
 ## 0.7.0: getting around
