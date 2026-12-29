@@ -54,7 +54,8 @@ Main job: today's todos and notes at a glance. Then voice notes, books and Muse.
 7. Everyday use: see [next.md](next.md). (0.7.0, getting around: installed 2026-12-29 12:47; starts and syncs; the user tried the buttons: all good. Open: the hour-long screen test.
    0.8.0, Send to Muse and temperature: installed 2026-12-29 13:01; starts, syncs, and the sensor answers (23.3 °C, 56%).
    Open: Send to Muse with the real services, the hour-long screen test. The temperature reads up to 6 °C too high.
-   0.8.1, stores sensor readings to work out the correction: built 2026-12-29, not installed yet.)
+   0.8.1, stores sensor readings to work out the correction: installed 2026-12-29 13:28; starts, syncs, and writes
+   its readings to the USB log. Not yet seen: readings kept through standby.)
 
 Step 1 passes after 3 hours of repeated screen, SD card, Wi-Fi and sleep tests with no crashes
 and no steady memory loss (shortened from 24 hours on 2026-12-26: ChronInkle's trouble was screens
