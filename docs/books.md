@@ -43,6 +43,10 @@ back, and compares the text. Done with Walden, Pride and Prejudice, Alice and Mo
 `python3 test/web/run.py build-host/web` uploads over real connections to the same rules and page on the Mac. To try the page in a browser:
 `build-host/web 8123 <folder> main/books.html`, code 123456.
 
+## Uploads on the device (2026-12-29)
+Three small books, all stored: 59 KB in 0.25 s, 50 KB in 0.26 s, 26 KB in 0.16 s, so up to about 235 KB/s. No large book has been timed.
+`error in recv : 104` in the log only means that a browser closed its connection. Internal memory while the page is open isn't logged.
+
 ## On the device (2026-12-26)
 Books open in about 0.1 seconds (`book: N ms` in the log) and the next section is ready before it is needed; 7.5 MB of external
 memory stays free. Not yet proved: Moby Dick, the longest, and names with accents on the card.

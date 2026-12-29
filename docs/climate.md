@@ -20,6 +20,12 @@ inkpad had been in standby for up to 7 minutes, was woken at 1:38 PM, used for r
 - Humidity is shown as read: 53 to 54% against 54% while awake, 54% against 59% just after standby. By physics warmer air should read drier, but
   correcting for that would have given about 68%, much further off.
 
+## With 0.8.2's correction, 2026-12-29, 2:22 to 2:43 PM
+
+Nothing to compare with that time. On battery it showed 21.6 °C on waking, 22.7 °C after 4 minutes and 21.8 °C after 15. Then, on USB, it fell to
+20.3 °C at 22 minutes, because the sensor cooled from 25.5 to 24.3 °C while the estimate kept rising. If the room didn't cool, it takes off too much
+after about 20 minutes.
+
 ## Not covered
 
 - Charging adds warmth: it felt 24.6 °C after 8 minutes in standby on USB, about 1.5 °C more than on battery. Not corrected.
