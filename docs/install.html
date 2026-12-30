@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Install inkpad 0.9.0</title>
+<style>
+body{font:17px/1.5 system-ui;max-width:42em;margin:2em auto;padding:0 1em;color:#111;background:#fff}
+h1{margin-bottom:.2em}h2{margin:1.8em 0 .4em;border-top:1px solid #ccc;padding-top:.8em}
+li{margin:.35em 0}table{border-collapse:collapse;width:100%}td,th{text-align:left;vertical-align:top;padding:.4em .6em .4em 0;border-bottom:1px solid #ddd}
+code{background:#eee;padding:.1em .3em;border-radius:.2em;overflow-wrap:anywhere}.note{background:#f3f3f3;padding:.6em 1em;border-radius:.4em}
+</style>
+<h1>inkpad 0.9.0</h1>
+<p>Notes, todos, voice notes, books and Muse on an e-paper screen. A personal project, shared as it is, without any warranty.</p>
+
+<h2>What you need</h2>
+<ul>
+<li>A <b>Waveshare ESP32-S3-ePaper-3.97</b>. It doesn't work on other boards or screen sizes.</li>
+<li>A microSD card formatted as <b>FAT32</b>. Notes, recordings and books are kept on it. inkpad never formats it.</li>
+<li>A USB-C cable that carries data, and a computer with <b>Chrome or Edge</b>.</li>
+<li>2.4 GHz Wi-Fi. inkpad can't use 5 GHz.</li>
+</ul>
+<p class="note">Installing replaces the firmware on the board and erases its settings. To go back, install Waveshare's own
+<a href="https://docs.waveshare.com/ESP32-S3-ePaper-3.97/Firmware-Flashing">factory firmware</a> the same way.</p>
+
+<h2>Install</h2>
+<ol>
+<li>Put the card in while the board is off. Then connect the board to the computer.</li>
+<li>In Chrome or Edge, open <a href="https://espressif.github.io/esptool-js/">espressif.github.io/esptool-js</a>, a tool from the maker of the chip.</li>
+<li>Under Program, choose the baud rate 460800 and press <b>Connect</b>. Pick <b>USB JTAG/serial debug unit</b> from the list.</li>
+<li>Press <b>Erase Flash</b> and wait until it is done.</li>
+<li>Change the flash address from <code>0x1000</code> to <code>0x0</code>. With any other address it won't start. Choose the file <code>inkpad-0.9.0.bin</code> and press <b>Program</b>. Leave the cable in until it says it is finished.</li>
+<li>Turn the board off and on. The inkpad home screen appears after a few seconds.</li>
+</ol>
+<p><b>The board isn't in the list, or it doesn't connect?</b> Turn it off, hold <b>BOOT</b> while you turn it on, then try again. If that doesn't help, try another cable.</p>
+<p>If you prefer a terminal and have esptool 5: <code>esptool --chip esp32s3 erase-flash</code>, then <code>esptool --chip esp32s3 -b 460800 write-flash 0x0 inkpad-0.9.0.bin</code></p>
+
+<h2>First setup</h2>
+<ol>
+<li>On inkpad, go to <b>Setup, Set up Wi-Fi</b>. It shows a Wi-Fi name, a password and an address.</li>
+<li>Join that Wi-Fi with your phone or computer and open the address. Your phone may say there is no internet; stay connected.</li>
+<li>Enter your home Wi-Fi and time zone, and press Save.</li>
+</ol>
+<p>Reading books and recording work now. Everything else is optional, and each uses <b>your own</b> account. Add them later on the same page
+(Setup, Open setup page). Leave a password or token field empty to keep the saved one.</p>
+<table>
+<tr><th>For</th><th>You need</th></tr>
+<tr><td>Obsidian notes and todos</td><td>A <b>Fast Note Sync</b> server with an https address. On its web page make a token with protocol REST, Note Read/Write, only your vault, and client restriction <code>inkpad</code>.
+Enter the address, vault name, token, and the path of your todo file. Todos are lines like <code>- [ ] Buy milk</code>.</td></tr>
+<tr><td>Turning recordings into notes and todos</td><td>A <b>Gemini API key</b> from aistudio.google.com. The results go to your notes server, notes into the folder Inbox.</td></tr>
+<tr><td>Talking to Muse</td><td>A gadget token from <b>gadgets.muse.ai</b>. After saving it, open Muse on inkpad, choose Connect to Muse, and add a device in the Muse phone app.</td></tr>
+</table>
+
+<h2>Buttons</h2>
+<table>
+<tr><td>Up / Down</td><td>Move, or turn pages</td></tr>
+<tr><td>Middle, press</td><td>Select</td></tr>
+<tr><td>Middle, hold</td><td>Back</td></tr>
+<tr><td>BOOT, hold</td><td>Record. Let go to stop, then choose Note, Todo, Send to Muse or Discard. On the Muse screen it asks Muse.</td></tr>
+<tr><td>BOOT, press</td><td>Next page in a book</td></tr>
+<tr><td>PWR, press</td><td>Standby, and wake</td></tr>
+<tr><td>PWR, hold 1 second</td><td>Quick actions: Home, Sync now, Ask Muse, Power off</td></tr>
+</table>
+
+<h2>Adding books</h2>
+<p>Books, Add books. Open the address on a phone or computer on the same Wi-Fi, type the code, and choose EPUB or Markdown files.
+Copy-protected books can't be opened, pictures aren't shown, and only Latin letters are supported.</p>
+
+<h2>Good to know</h2>
+<ul>
+<li>Wi-Fi password, tokens and keys are kept inside the board, not on the card, and are <b>not encrypted</b> there. Before you give the board away, use Erase Flash as above.</li>
+<li>Notes, recordings and the Muse chat are on the card, readable by anyone who has it.</li>
+<li>With a Gemini key, recordings are sent to Google to be written down. Questions to Muse go to Meta.</li>
+<li>Take the card out only after Power off.</li>
+<li>If Muse doesn't answer after a long pause, open the Muse app on your phone once. That wakes it.</li>
+<li>The temperature is a rough guide. It reads too high while charging and while the room is cooling.</li>
+<li>Installing a newer version this way erases the settings again. What is on the card stays.</li>
+</ul>
+<h2>If something goes wrong</h2>
+<p>Setup, Tests and checks, Device check shows whether the card, clock, power chip and Wi-Fi work. After a crash inkpad restarts by itself and
+saves a report on the card in <code>inkpad/logs</code>. A report can contain passwords, tokens and pieces of your notes, so send it only to someone you trust.</p>
+</html>
