@@ -30,7 +30,7 @@ Your notes are ordinary files in Obsidian, so an agent that can reach your vault
   that inkpad syncs.
   It appears under Notes at the next sync: when you wake inkpad, every 15 minutes while it's awake, or with Sync now.
 
-You set this up between your agent and your vault, not on inkpad. The Muse screen on inkpad only sends what you say, and never your notes.
+You set this up between your agent and your vault, not on inkpad: [how I did it with Muse](docs/notes.md#letting-muse-work-on-the-same-notes). The Muse screen on inkpad only sends what you say, and never your notes.
 
 ## Screens
 
@@ -55,7 +55,8 @@ Reading books and recording audio need no account. Notes, transcription and Muse
 
 - [Waveshare ESP32-S3-ePaper-3.97](https://docs.waveshare.com/ESP32-S3-ePaper-3.97). Other boards and screen sizes need changes.
 - A microSD card formatted as FAT32, and 2.4 GHz Wi-Fi.
-- For the case: a 3D printer, 4 M2.5 x 5 mm screws, and a battery and speaker that fit. See [case/](case/README.md).
+- For the case: a 3D printer, 4 M2.5 x 5 mm screws, and the battery and speaker from Waveshare's kit. The board is
+  sold with or without the battery, so check before ordering. See [case/](case/README.md).
 
 | Optional service | Used for | Can be replaced? |
 |---|---|---|

@@ -9,6 +9,31 @@
 The token is stored in inkpad's internal flash, never shown again and never logged. A new address needs its token
 again, so a saved token can't be sent to another server. Redirects are not followed. HTTPS only.
 
+## Letting Muse work on the same notes
+
+This is how I share one small vault between inkpad and Muse. It works the same for any other agent that supports MCP.
+
+1. In the Fast Note Sync web page, make a **separate vault** for inkpad and Muse. Then neither can reach the rest of your notes.
+2. Make **two tokens**, both limited to that vault, so that you can revoke one without the other:
+
+   | Token for | Client restriction | Protocols |
+   |---|---|---|
+   | inkpad | `inkpad` | REST. (I also turned on WebSocket; inkpad doesn't use it.) |
+   | Muse | `muse` | REST, WebSocket and MCP |
+
+3. Put the first token into inkpad's setup page, as above.
+4. Give Muse the second one, for the server's MCP address `https://YOUR-SERVER/api/mcp`, with these headers:
+
+       Authorization: Bearer YOUR-MUSE-TOKEN
+       X-Default-Vault-Name: YOUR-VAULT
+       X-Client: muse
+
+   `X-Client` has to match the token's client restriction. The server's own guide:
+   [MCP support](https://github.com/haierkeys/fast-note-sync-service#readme).
+5. Tell Muse what to do, for example: "Every morning, write a five-minute read about my open todos into the folder `reading`."
+
+Muse can change and delete notes in that vault, so keep a backup, and don't put anything in it that you wouldn't show Muse.
+
 ## How sync works
 - Runs on wake, 3 seconds after ticking, every 15 minutes while awake, and from Setup > Sync now.
 - Setup > Turn Wi-Fi off keeps it off, through sleep and power off too, until it is turned on again. Ticks and recordings wait on the card.
