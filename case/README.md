@@ -18,7 +18,7 @@ For the Waveshare ESP32-S3-ePaper-3.97. 109.2 x 68.4 x 12.7 mm; the wheel lever 
 
 - 4 M2.5 x 5 mm screws, head up to 4.5 mm wide and 1.7 mm tall.
 - The battery and speaker. I used the ones that came with the board from
-  [Waveshare](https://www.waveshare.com/esp32-s3-epaper-3.97.htm), which sells it with or without the battery. I couldn't find a model name for either.
+  [Waveshare](https://www.waveshare.com/esp32-s3-epaper-3.97.htm), which sells it with or without the battery. They fit this case. I couldn't find a model name for either.
 - If you buy your own battery: 3.7 V lithium, MX1.25 2-pin plug, at most 64 x 41 x 4 mm. Thicker ones don't fit.
 - If you buy your own speaker: 8 ohm, 1 W, MX1.25 plug, about 15 x 11 x 3 mm.
 

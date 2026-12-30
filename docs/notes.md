@@ -22,14 +22,16 @@ This is how I share one small vault between inkpad and Muse. It works the same f
    | Muse | `muse` | REST, WebSocket and MCP |
 
 3. Put the first token into inkpad's setup page, as above.
-4. Give Muse the second one, for the server's MCP address `https://YOUR-SERVER/api/mcp`, with these headers:
+4. When you create Muse's token, the page shows a config (JSON) with the API address, the token and the vault name.
+   Send Muse a message with everything **except the token**:
 
-       Authorization: Bearer YOUR-MUSE-TOKEN
-       X-Default-Vault-Name: YOUR-VAULT
-       X-Client: muse
+   > Create a connector for my notes server, Fast Note Sync: https://github.com/haierkeys/fast-note-sync-service
+   > API address: https://YOUR-SERVER. Vault: YOUR-VAULT.
+   > Use its MCP server, and send `muse` as the `X-Client` header. Ask me for the token in the secure way.
 
-   `X-Client` has to match the token's client restriction. The server's own guide:
-   [MCP support](https://github.com/haierkeys/fast-note-sync-service#readme).
+   Muse creates the connector and asks for the token in a secure field. Enter it there, never in the chat.
+   `X-Client` has to match the token's client restriction.
+   If Muse asks for the MCP address, it is `https://YOUR-SERVER/api/mcp`.
 5. Tell Muse what to do, for example: "Every morning, write a five-minute read about my open todos into the folder `reading`."
 
 Muse can change and delete notes in that vault, so keep a backup, and don't put anything in it that you wouldn't show Muse.
