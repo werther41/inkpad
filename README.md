@@ -8,10 +8,37 @@ Open firmware and a 3D-printable case for the Waveshare ESP32-S3-ePaper-3.97.
 <img src="docs/photos/in-hand.jpg" width="49%" alt="inkpad held in one hand">
 </p>
 
-*Drawings of the other screens: [mockups](docs/mockups/all-screens.png).*
-
 This is a personal project, shared as it is, without warranty. It fits my board, my note sync and my taste.
 Yours will differ, so it also comes with [instructions for your AI agent](#make-it-yours) to change it.
+
+## What it's for
+
+inkpad is designed to be distraction-free. It does a few things you'd otherwise pick up your phone for, without notifications, a feed or a browser.
+After a few minutes it goes to standby and shows only the date, the battery and the last sync.
+
+- **See what's next.** Your next three todos are on the first screen. Tick them off, and your Obsidian file is updated.
+- **Catch a thought.** Hold a button, talk, let go. AI turns it into a clean note in your vault, or into separate todos. Without Wi-Fi it waits on the card.
+- **Ask an AI agent, and only when you want to.** Hold the button, ask Muse, read the answer. Muse can't interrupt you here.
+- **Read.** A book, or a note you saved for later.
+
+### Let your agent do the filing
+
+Your notes are ordinary files in Obsidian, so an agent that can reach your vault can work on them while inkpad stays a quiet place to read the result:
+
+- **Tidy up:** sort voice notes from `Inbox` into folders, or clean up and reorder the todo file.
+- **Send you something to read:** have Muse write a short read, such as a morning briefing or a summary of a long article, into a `reading` folder
+  that inkpad syncs.
+  It appears under Notes at the next sync: when you wake inkpad, every 15 minutes while it's awake, or with Sync now.
+
+You set this up between your agent and your vault, not on inkpad. The Muse screen on inkpad only sends what you say, and never your notes.
+
+## Screens
+
+| Home | Todos | After recording |
+|:---:|:---:|:---:|
+| <img src="docs/screens/home.png" width="240" alt="Home: date, next todos and the menu"> | <img src="docs/screens/todos.png" width="240" alt="Todo list with one item ticked"> | <img src="docs/screens/recorded.png" width="240" alt="Choices after recording: Note, Todo, Send to Muse, Discard"> |
+| **Muse** | **Note** | **Book** |
+| <img src="docs/screens/muse.png" width="240" alt="A question to Muse and its answer"> | <img src="docs/screens/note.png" width="240" alt="A note with headings, a list and checkboxes"> | <img src="docs/screens/reading.png" width="240" alt="A page of Walden"> |
 
 ## What it does
 
