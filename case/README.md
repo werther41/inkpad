@@ -2,8 +2,11 @@
 
 For the Waveshare ESP32-S3-ePaper-3.97. 109.2 x 68.4 x 12.7 mm; the wheel lever sticks out 1.7 mm.
 
-> **Not test-printed yet:** the wheel cap (part 5), which was redrawn for this release, and the front with the built-in support.
-> The other parts have been printed and used.
+![The printed case](../docs/photos/inkpad.jpg)
+
+*The photo shows an earlier wheel cap. The one here has the same kind of lever, but was redrawn.*
+
+> **Not test-printed yet:** the front with the built-in support. The other parts have been printed and fit.
 
 | File | What |
 |---|---|
@@ -29,7 +32,7 @@ For the Waveshare ESP32-S3-ePaper-3.97. 109.2 x 68.4 x 12.7 mm; the wheel lever 
 | `2-front-with-support.stl` | Face down, clips upright. It has a snap-off support under the bar behind the wheel, so turn the slicer's supports off |
 | `2-front.stl` | The same part without that support |
 | `3-button-ptt.stl`, `4-button-pwr.stl` | Flange on the bed |
-| `5-wheel-cap-lever.stl` | As it lies. Print this small part first to try the fit |
+| `5-wheel-cap-lever.stl` | As it lies |
 
 ## Assembly
 
@@ -43,16 +46,24 @@ To open: pull the wheel cap off first, then lift the front with a thin plastic t
 
 ## How it was designed
 
-1. Rough directions, to see what fits the hardware:
+1. Gemini drew four directions for the style:
 
-   ![Four directions](images/directions.jpg)
+   ![Four directions: tactical, retro, minimalist and EDC journal](images/concept-1-four-directions.jpg)
 
-2. Style ideas from an image generator, using [these prompts](image-prompts.md).
-3. One direction picked and modelled around the maker's board drawing:
+2. The two I liked best, 01 and 04, in more detail and with the real controls:
 
-   ![Chosen direction](images/chosen-direction.jpg)
+   ![Two directions in more detail](images/concept-2-two-expanded.jpg)
 
-4. Printed, tried, and corrected:
+3. 04, "EDC Journal", was the pick. One more picture, with all sides and details:
+
+   ![The chosen direction](images/concept-3-chosen.jpg)
+
+4. An AI agent modelled it in SolidCraft around Waveshare's board drawing. Sizes came from the drawing, only the style from the pictures.
+   The pen loop and the fabric were left out:
+
+   ![Render of the CAD model in three colour schemes](images/cad-render.jpg)
+
+5. Printed, tried, and corrected:
 
 | v1 problem | v2 |
 |---|---|
@@ -62,6 +73,8 @@ To open: pull the wheel cap off first, then lift the front with a thin plastic t
 | Card touched the slot | Slot is 0.6 mm wider on that side |
 | Loose clips | Hooks stick out 0.65 mm (was 0.45) and pull the front tight. Longer side clips, and a second clip at the top |
 | Rough rounded edge on the back | The lowest 1.8 mm of the curve is now a 45 degree slope, so it prints without supports |
+
+The concept pictures are AI-generated. FolloUp, the name in some of them, is another project for this board; this case isn't connected with it.
 
 To design your own, use the [design-case skill](../.claude/skills/design-case/SKILL.md).
 

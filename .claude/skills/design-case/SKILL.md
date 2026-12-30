@@ -17,13 +17,19 @@ The process: concept images, the person picks one, exact hardware drawing, CAD, 
 
 ## 2. Concept images
 
-Write prompts for an image generator. We used Gemini's image model (Nano Banana); any will do. `case/image-prompts.md` has ours.
+Write prompts for an image generator. We used Gemini's image model (Nano Banana); any will do. Narrow it down in three rounds, as in `case/images/concept-*.jpg`:
+
+1. Four clearly different directions in one picture.
+2. The best two, larger, with the real buttons and wheel in their real places.
+3. The pick alone: front, back, both sides, the port edge, colours and materials.
+
 
 - Start every prompt with the same **shared facts**: real size, screen size, and the position of every control and port. Otherwise the pictures can't be built.
-- Ask for clearly different directions, two to a picture, with a front view, a back view and a close-up of the controls.
+- From round 2 on, attach the last picture and a photo of the board, so the style and the layout stay.
+- Expect misspelled labels, controls in wrong places and materials that can't be printed. Tell the person which details can't be built.
 - If you can't make images yourself, give the person the prompts to paste.
 
-Let the person pick one direction, or parts of several. Ask what they like about it. The image is for style only; dimensions always come from the hardware.
+Let the person pick after each round: one direction, or parts of several. Ask what they like about it. The image is for style only; dimensions always come from the hardware.
 
 ## 3. Model it
 

@@ -3,9 +3,12 @@
 A pocket e-paper notepad: today's todos, your notes, voice notes, books, and an AI assistant you talk to.
 Open firmware and a 3D-printable case for the Waveshare ESP32-S3-ePaper-3.97.
 
-![The case in three colour schemes](case/images/chosen-direction.jpg)
+<p>
+<img src="docs/photos/inkpad.jpg" width="49%" alt="inkpad in a yellow and grey printed case, showing the home screen">
+<img src="docs/photos/in-hand.jpg" width="49%" alt="inkpad held in one hand">
+</p>
 
-*These are renders. More screens: [mockups](docs/mockups/all-screens.png).*
+*Drawings of the other screens: [mockups](docs/mockups/all-screens.png).*
 
 This is a personal project, shared as it is, without warranty. It fits my board, my note sync and my taste.
 Yours will differ, so it also comes with [instructions for your AI agent](#make-it-yours) to change it.
